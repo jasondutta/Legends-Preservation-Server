@@ -426,21 +426,26 @@ _ACCOUNT_SERVICE = AccountService(
 # ----------------------------------------------------------------------
 # Startup save validation and fresh-player confirmation
 # ----------------------------------------------------------------------
-def _confirm_fresh_server_start():
-    """Confirm that a missing account is an intentional new-player install."""
-    if os.environ.get("LEGENDS_FRESH_PLAYER_APPROVED", "").strip() == "1":
-        print("New-player installation confirmed in the launcher.")
+def _confirm_initial_account_start():
+    """Confirm first-time preservation setup for a new or returning game player."""
+    approved_mode = os.environ.get("LEGENDS_INITIAL_ACCOUNT_APPROVED", "").strip().lower()
+    if approved_mode in {"new_player", "returning_game_player"}:
+        description = (
+            "new game player" if approved_mode == "new_player"
+            else "returning game player installing the preservation server for the first time"
+        )
+        print(f"Initial preservation-account setup approved for a {description}.")
         _append_transaction_log(
-            "STARTUP fresh-player mode confirmed in launcher; account does not yet exist"
+            f"STARTUP initial preservation-account setup approved: {approved_mode}"
         )
         return True
 
-    # Direct command-line starts retain an interactive confirmation.
     print()
-    print("NO PREVIOUS SAVE GAME DETECTED")
+    print("NO PRESERVATION-SERVER ACCOUNT FOUND")
     print(f"Expected save file: {ACCOUNT_FILE}")
     print()
-    print("Are you a new player? y / n")
+    print("Is this a brand-new Star Trek Legends player? y / n")
+    print("(No means an existing game player installing the preservation server for the first time.)")
 
     while True:
         try:
@@ -450,14 +455,16 @@ def _confirm_fresh_server_start():
             print()
 
         if answer in {"y", "yes"}:
-            print("New-player mode confirmed; the game may create its first save.")
-            _append_transaction_log("STARTUP fresh-player mode confirmed; account does not yet exist")
+            _append_transaction_log(
+                "STARTUP initial preservation-account setup approved: new_player"
+            )
             return True
 
         if answer in {"n", "no", ""}:
-            print("server startup cancelled due to missing save game")
-            _append_transaction_log("STARTUP cancelled: missing save game")
-            return False
+            _append_transaction_log(
+                "STARTUP initial preservation-account setup approved: returning_game_player"
+            )
+            return True
 
         print("Please answer y or n.")
 
@@ -470,7 +477,7 @@ def _prepare_startup_save_mode():
         _append_transaction_log(f"STARTUP existing save detected: {ACCOUNT_FILE}")
         return True
 
-    return _confirm_fresh_server_start()
+    return _confirm_initial_account_start()
 
 
 # ----------------------------------------------------------------------
@@ -2551,22 +2558,41 @@ if __name__ == "__main__":
     if not _prepare_startup_save_mode():
         raise SystemExit(0)
 
-    # Registry protection is independent of server JSON state: retain one
-    # permanent baseline and create one rolling export for each server launch.
+    # Registry protection is independent of server JSON state. If a game
+    # registry save exists, both backups must succeed before the API starts.
     try:
         from registry_backups import create_startup_backups
         registry_backup_result = create_startup_backups()
-        if registry_backup_result.get("permanent"):
+        if registry_backup_result.get("registry_present") is True:
+            for backup_warning in registry_backup_result.get("warnings", []):
+                print(f"ERROR: {backup_warning}")
+                _append_transaction_log(f"REGISTRY BACKUP ERROR: {backup_warning}")
+            if (
+                registry_backup_result.get("warnings")
+                or not registry_backup_result.get("permanent")
+                or not registry_backup_result.get("rolling")
+            ):
+                raise RuntimeError(
+                    "A required registry backup is missing or incomplete. "
+                    "The preservation server will not start."
+                )
             print(f"Permanent registry backup: {registry_backup_result['permanent']}")
-        if registry_backup_result.get("rolling"):
             print(f"Rolling registry backup: {registry_backup_result['rolling']}")
-        for backup_warning in registry_backup_result.get("warnings", []):
-            print(f"WARNING: {backup_warning}")
-            _append_transaction_log(f"REGISTRY BACKUP WARNING: {backup_warning}")
+        elif registry_backup_result.get("registry_present") is False:
+            print("No game registry save exists; registry backup is not applicable.")
+            _append_transaction_log(
+                "REGISTRY BACKUP: skipped because no Star Trek Legends registry save exists"
+            )
+        else:
+            raise RuntimeError(
+                "; ".join(registry_backup_result.get("warnings", []))
+                or "The Star Trek Legends registry could not be verified."
+            )
     except Exception as backup_error:
-        # A backup failure is logged but must not prevent the local API starting.
-        print(f"WARNING: Registry backup initialisation failed: {backup_error}")
-        _append_transaction_log(f"REGISTRY BACKUP WARNING: {backup_error}")
+        message = f"REGISTRY BACKUP ERROR: {backup_error}"
+        print(f"ERROR: {message}")
+        _append_transaction_log(message)
+        raise SystemExit(1)
 
     _ACCOUNT_SERVICE.initialise_player_data()
     fresh_player_mode = not os.path.exists(ACCOUNT_FILE)

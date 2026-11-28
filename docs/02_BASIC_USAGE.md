@@ -35,7 +35,29 @@ The launcher reads it locally and displays selected values: player level, Latinu
 
 The status can indicate that account data was detected, the registry key is missing, account details are incomplete, or Windows could not read the registry.
 
-**Important:** If you already have a game account but no account is detected, do not assume it is safe to start with a blank account. Restore your own registry backup first.
+The preservation server has its own local account file, `server/account.json`. The game supplies the actual account data through its normal API, and the preservation server creates this file from that data. It is not copied from the Windows registry and is not included in the download.
+
+### First-time preservation-server setup
+
+The launcher distinguishes between an **existing preservation-server save** and an **existing Star Trek Legends game account**. A player can have played Star Trek Legends before but still be installing the preservation server for the first time.
+
+- If a valid `server/account.json` already exists, the launcher uses that existing preservation-server save.
+- If no preservation account exists and the registry reports a player level above 1, the launcher recognises an established game account and prepares first-time preservation-server setup for a returning game player.
+- If registry information is inconclusive (including player level 0 or 1), the launcher asks whether this is a brand-new Star Trek Legends player. The recorded session count is shown as supporting information, but is not used by itself to decide.
+- If the registry key is missing, a new game player can continue. A returning game player must restore their own registry backup before continuing.
+- If an existing `server/account.json` is empty, invalid or unreadable, startup is cancelled. The file is never silently replaced.
+
+### Automatic registry backups
+
+The preservation server protects the game's Windows registry save independently of its server-side files.
+
+- The first successful server launch creates a **permanent baseline backup** in `savegamebackups/permanent/`. It is not included in automatic rotation.
+- Each server launch creates a new **rolling backup** in `savegamebackups/rolling/`.
+- The rolling folder keeps the 10 most recent valid exports. Older exports are removed only after a new backup has been created and checked.
+- Filenames include the date, time and player level. If the level cannot be read, the filename uses `Level_Unknown`.
+- Registry exports contain private account and device information. Keep them on your PC and do not share them publicly.
+- If a registry save exists, both the permanent baseline and the new rolling backup must be created and validated before the preservation server starts. If either backup fails, startup is cancelled and the failure is recorded in the launcher and server transaction logs.
+- If no game registry save exists, no registry backup is required. This is normal for a genuinely new game player.
 
 ### Automatic registry backups
 

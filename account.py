@@ -451,7 +451,7 @@ class AccountService:
         if self.fresh_player_mode:
             self.fresh_player_mode = False
             self._append_transaction_log(
-                "FRESH_PLAYER_MODE ended after first successful user.save_account_data"
+                "INITIAL_ACCOUNT_MODE ended after first successful user.save_account_data"
             )
 
         return {"accountdata_list": {str(slot): account}}

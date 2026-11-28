@@ -1346,6 +1346,16 @@ class LegendsPreservationGUI:
         self.log_text.see("end")
         self.log_text.configure(state="disabled")
 
+    def _append_startup_log_file(self, path: Path, message: str) -> None:
+        """Write preflight messages to the persistent launcher log."""
+        stamp = time.strftime("%H:%M:%S")
+        try:
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(f"[{stamp}] {message}\n")
+        except OSError as exc:
+            self._append_log(f"Could not write startup message to {path}: {exc}")
+        self._append_log(message)
+
     def clear_log(self) -> None:
         self.log_text.configure(state="normal")
         self.log_text.delete("1.0", "end")
@@ -1418,12 +1428,13 @@ class LegendsPreservationGUI:
         })
 
     def _prepare_environment(
-        self, bindata: Path, fresh_player_approved: bool = False
+        self, bindata: Path, initial_account_approved: str | None = None
     ) -> dict[str, str]:
         environment = os.environ.copy()
         environment.pop("LEGENDS_FRESH_PLAYER_APPROVED", None)
-        if fresh_player_approved:
-            environment["LEGENDS_FRESH_PLAYER_APPROVED"] = "1"
+        environment.pop("LEGENDS_INITIAL_ACCOUNT_APPROVED", None)
+        if initial_account_approved:
+            environment["LEGENDS_INITIAL_ACCOUNT_APPROVED"] = initial_account_approved
         environment["LEGENDS_BINDATA_PATH"] = str(bindata)
         cert_file, key_file = self._certificate_paths()
         environment["LEGENDS_HTTPS_CERT_FILE"] = str(cert_file)
@@ -1494,50 +1505,157 @@ class LegendsPreservationGUI:
             )
             return
 
-        # The server has a separate preservation save from the game's registry.
-        # Confirm a genuinely new installation here because GUI-launched services
-        # have no interactive stdin for the server's command-line prompt.
-        preservation_account = ROOT / "server" / "account.json"
-        fresh_player_approved = False
-        if not preservation_account.is_file():
-            fresh_player_approved = messagebox.askyesno(
-                "No Previous Save Game Detected",
-                "No preservation save game was found:\n\n"
-                f"{preservation_account}\n\n"
-                "If you are an existing player, this may mean the server is using "
-                "the wrong folder. Starting without your existing save could "
-                "create a new game profile.\n\n"
-                "Continue only if this is a new-player installation.",
+        log_name = "launcher_mitm.log" if mode == "mitm" else "launcher.log"
+        LOG_DIR = ROOT / "logs"
+        try:
+            LOG_DIR.mkdir(parents=True, exist_ok=True)
+            self.log_path = LOG_DIR / log_name
+            self.log_path.write_text("", encoding="utf-8")
+        except OSError as exc:
+            messagebox.showerror(
+                WINDOW_TITLE,
+                f"Could not prepare the launcher log file:\n{LOG_DIR / log_name}\n\n{exc}",
                 parent=self.root,
             )
-            if not fresh_player_approved:
-                self._append_log(
-                    "Startup cancelled: no preservation save game was found."
+            return
+
+        def log_preflight(message: str) -> None:
+            self._append_startup_log_file(self.log_path, message)
+
+        preservation_account = ROOT / "server" / "account.json"
+        initial_account_approved = None
+        if preservation_account.exists():
+            try:
+                with preservation_account.open("r", encoding="utf-8") as handle:
+                    saved_account = json.load(handle)
+                if not isinstance(saved_account, dict) or not saved_account:
+                    raise ValueError("The file does not contain a non-empty JSON object.")
+            except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
+                message = (
+                    f"ERROR: Existing preservation-server account is invalid; startup cancelled. "
+                    f"File: {preservation_account}. Detail: {exc}"
                 )
+                log_preflight(message)
+                messagebox.showerror(WINDOW_TITLE, message, parent=self.root)
+                return
+            log_preflight(
+                f"Existing preservation-server account detected: {preservation_account}"
+            )
+        else:
+            registry_state = game_registry_state()
+            registry_data = read_game_registry() if registry_state == "present" else {}
+
+            if registry_state == "unreadable":
+                message = (
+                    "ERROR: The Star Trek Legends registry could not be read. "
+                    "Startup cancelled; check Windows registry permissions."
+                )
+                log_preflight(message)
+                messagebox.showerror(WINDOW_TITLE, message, parent=self.root)
                 return
 
-        # Protect the current game registry before each server launch. The
-        # permanent baseline is created only if no valid one already exists;
-        # the rolling directory is trimmed to the newest ten exports.
-        backup_result = create_startup_backups()
+            level = registry_data.get("level")
+            sessions = registry_data.get("sessions")
+            if registry_state == "present" and isinstance(level, int) and level > 1:
+                initial_account_approved = "returning_game_player"
+                log_preflight(
+                    "No preservation-server account exists. Registry player level "
+                    f"{level} identifies an established game account; preparing first-time "
+                    "preservation-server setup for a returning game player."
+                )
+            else:
+                if registry_state == "present":
+                    registry_summary = (
+                        f"Registry player level: {level if level is not None else 'Unknown'}\n"
+                        f"Recorded game sessions: {sessions if sessions is not None else 'Unknown'}\n\n"
+                    )
+                    question = (
+                        "No preservation-server account was found. The game registry exists, "
+                        "but its values do not conclusively identify an established account.\n\n"
+                        f"{registry_summary}"
+                        "Is this a brand-new Star Trek Legends player?\n\n"
+                        "Yes = New game player\n"
+                        "No = Existing game player installing the preservation server for the first time"
+                    )
+                else:
+                    question = (
+                        "No preservation-server account or Star Trek Legends registry save was found.\n\n"
+                        "Is this a brand-new Star Trek Legends player?\n\n"
+                        "Yes = New game player\n"
+                        "No = Existing game player (you must restore your own registry backup first)"
+                    )
+
+                is_new_game_player = messagebox.askyesno(
+                    "First-time Preservation Server Setup",
+                    question,
+                    parent=self.root,
+                )
+                if is_new_game_player:
+                    initial_account_approved = "new_player"
+                    log_preflight(
+                        "No preservation-server account exists. User confirmed a new game player."
+                    )
+                elif registry_state == "present":
+                    initial_account_approved = "returning_game_player"
+                    log_preflight(
+                        "No preservation-server account exists. User confirmed an existing game "
+                        "player installing the preservation server for the first time."
+                    )
+                else:
+                    message = (
+                        "Startup cancelled. You identified yourself as an existing game player, "
+                        "but no Star Trek Legends registry save was found. Restore your own "
+                        "registry backup before starting the preservation server."
+                    )
+                    log_preflight(message)
+                    messagebox.showwarning(WINDOW_TITLE, message, parent=self.root)
+                    return
+
+        # Protect an existing Windows game save before any preservation-server
+        # initialisation. A failed or incomplete backup must stop startup.
+        try:
+            backup_result = create_startup_backups()
+        except Exception as exc:
+            backup_result = {
+                "permanent": None, "rolling": None, "warnings": [str(exc)],
+                "registry_present": None,
+            }
         permanent_backup = backup_result.get("permanent")
         rolling_backup = backup_result.get("rolling")
-        if permanent_backup:
-            self._append_log(f"Permanent registry baseline: {permanent_backup}")
-        if rolling_backup:
-            self._append_log(f"Created rolling registry backup: {rolling_backup}")
+        registry_present = backup_result.get("registry_present")
         for warning in backup_result.get("warnings", []):
-            self._append_log(f"Registry backup warning: {warning}")
+            log_preflight(f"REGISTRY BACKUP WARNING: {warning}")
+
+        if registry_present is True:
+            if backup_result.get("warnings") or not permanent_backup or not rolling_backup:
+                failure = (
+                    "Registry backup failed or was incomplete. The preservation server "
+                    "has NOT been started, so the existing game save remains untouched. "
+                    "Check the launcher log and savegamebackups folder before trying again."
+                )
+                log_preflight(f"ERROR: {failure}")
+                messagebox.showerror(WINDOW_TITLE, failure, parent=self.root)
+                return
+            log_preflight(f"Permanent registry baseline: {permanent_backup}")
+            log_preflight(f"Created rolling registry backup: {rolling_backup}")
+        elif registry_present is False:
+            log_preflight(
+                "No Star Trek Legends registry save exists; registry backup is not applicable "
+                "for this new game installation."
+            )
+        else:
+            failure = (
+                "The Star Trek Legends registry could not be verified, so a safety backup "
+                "cannot be guaranteed. Startup has been cancelled."
+            )
+            log_preflight(f"ERROR: {failure}")
+            messagebox.showerror(WINDOW_TITLE, failure, parent=self.root)
+            return
 
         self._save_current_settings(bindata)
         environment = self._prepare_environment(
-            bindata, fresh_player_approved=fresh_player_approved
+            bindata, initial_account_approved=initial_account_approved
         )
-        log_name = "launcher_mitm.log" if mode == "mitm" else "launcher.log"
-        LOG_DIR = ROOT / "logs"
-        LOG_DIR.mkdir(parents=True, exist_ok=True)
-        self.log_path = LOG_DIR / log_name
-        self.log_path.write_text("", encoding="utf-8")
         self.supervisor_log = self.log_path.open("ab", buffering=0)
         command = python_command + ["-u", str(supervisor)]
         try:
@@ -1560,7 +1678,7 @@ class LegendsPreservationGUI:
         self.starting = True
         self.last_stage = "Starting Flask server…"
         self.start_started_at = time.monotonic()
-        self.last_log_position = 0
+        self.last_log_position = self.log_path.stat().st_size
         self.supervisor_confirmed_ready = False
         self.status.set("Starting services…")
         self.startup_progress.configure(value=5)

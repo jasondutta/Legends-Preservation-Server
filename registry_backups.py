@@ -149,17 +149,39 @@ def create_rolling_backup() -> Path:
 
 
 def create_startup_backups() -> dict[str, object]:
-    """Create the permanent baseline (if needed) and one rolling export per launch."""
-    result: dict[str, object] = {"permanent": None, "rolling": None, "warnings": []}
+    """Create registry backups when a game registry save exists."""
+    result: dict[str, object] = {
+        "permanent": None,
+        "rolling": None,
+        "warnings": [],
+        "registry_present": None,
+    }
     if os.name != "nt":
         result["warnings"].append("Registry backups are available on Windows only.")
         return result
+
+    try:
+        import winreg
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER, r"SOFTWARE\Tilting Point\Star Trek"
+        ):
+            pass
+        result["registry_present"] = True
+    except FileNotFoundError:
+        result["registry_present"] = False
+        return result
+    except OSError as exc:
+        result["warnings"].append(
+            f"Could not inspect the Star Trek Legends registry key: {exc}"
+        )
+        return result
+
     try:
         result["permanent"] = create_permanent_backup()
-    except RegistryBackupError as exc:
+    except (RegistryBackupError, OSError) as exc:
         result["warnings"].append(f"Permanent backup was not created: {exc}")
     try:
         result["rolling"] = create_rolling_backup()
-    except RegistryBackupError as exc:
+    except (RegistryBackupError, OSError) as exc:
         result["warnings"].append(f"Rolling backup was not created: {exc}")
     return result
