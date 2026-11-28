@@ -35,15 +35,15 @@ The launcher reads it locally and displays selected values: player level, Latinu
 
 The status can indicate that account data was detected, the registry key is missing, account details are incomplete, or Windows could not read the registry.
 
-The preservation server has its own local account file, `server/account.json`. The game supplies the actual account data through its normal API, and the preservation server creates this file from that data. It is not copied from the Windows registry and is not included in the download.
+The preservation server has its own local account file, `server/account.json`. When an established game account (player level above 1) is installing the preservation server for the first time, the launcher can construct this initial file from the account data already stored in the Windows registry. The game's subsequent `user.save_account_data` request updates it with the account object supplied by the game. The account file is not included in the download.
 
 ### First-time preservation-server setup
 
 The launcher distinguishes between an **existing preservation-server save** and an **existing Star Trek Legends game account**. A player can have played Star Trek Legends before but still be installing the preservation server for the first time.
 
 - If a valid `server/account.json` already exists, the launcher uses that existing preservation-server save.
-- If no preservation account exists and the registry reports a player level above 1, the launcher recognises an established game account and prepares first-time preservation-server setup for a returning game player.
-- If registry information is inconclusive (including player level 0 or 1), the launcher asks whether this is a brand-new Star Trek Legends player. The recorded session count is shown as supporting information, but is not used by itself to decide.
+- If no preservation account exists and the registry reports a player level above 1, the launcher recognises an established game account and reconstructs the initial `server/account.json` from the registry, including its account-data payload. The initial file uses `localVersion: 1`; the registry's `newUser` value is preserved as stored.
+- If registry information is inconclusive (including player level 0 or 1), the launcher asks whether this is a brand-new Star Trek Legends player. The recorded session count is shown as supporting information, but is not used by itself to decide. A returning player at level 1 or below cannot use this registry reconstruction path.
 - If the registry key is missing, a new game player can continue. A returning game player must restore their own registry backup before continuing.
 - If an existing `server/account.json` is empty, invalid or unreadable, startup is cancelled. The file is never silently replaced.
 
