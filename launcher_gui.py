@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import datetime as dt
 import os
@@ -87,16 +88,116 @@ def read_game_registry() -> dict:
                         else:
                             timestamp_text = str(value).strip().rstrip("\0")
                         ticks = int(timestamp_text)
+                        result["time_last_played"] = ticks
                         result["last_played"] = _dotnet_ticks_to_local_datetime(ticks)
                     except (ValueError, TypeError, OverflowError, UnicodeDecodeError):
                         pass
                 elif lowered.startswith("0 newuser"):
                     result["new_user"] = int(value)
                 elif lowered.startswith("0 cloudsaveid"):
-                    result["cloud_save_id"] = str(value).rstrip("\0")
+                    result["cloud_save_id"] = _registry_text(value, "cloudSaveId")
+                elif lowered.startswith("0 data"):
+                    result["data"] = _registry_text(value, "data")
+                elif lowered.startswith("0 localversion"):
+                    result["local_version"] = int(value)
+                elif lowered.startswith("0 title"):
+                    result["title"] = _registry_text(value, "title")
+                elif lowered.startswith("0 playername"):
+                    result["player_name"] = _registry_text(value, "playerName")
+                elif lowered.startswith("0 playduration"):
+                    text_value = _registry_text(value, "playDuration")
+                    result["play_duration"] = int(text_value) if text_value is not None else None
     except OSError:
         return {}
     return result
+
+
+def _registry_text(value, field_name: str) -> str | None:
+    """Decode a registry byte/string value stored as ASCII text."""
+    if isinstance(value, (bytes, bytearray)):
+        try:
+            decoded = bytes(value).decode("ascii")
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"Registry field {field_name} is not valid ASCII text.") from exc
+    elif isinstance(value, str):
+        decoded = value
+    else:
+        raise ValueError(f"Registry field {field_name} has an unsupported type.")
+    decoded = decoded.rstrip("\x00")
+    return decoded or None
+
+
+def build_initial_account_from_registry(registry_data: dict) -> dict:
+    """Build the first preservation account from an established game's registry save."""
+    required = ("data", "cloud_save_id", "level", "currency",
+                "time_last_played", "play_duration", "new_user")
+    missing = [name for name in required if registry_data.get(name) is None]
+    if missing:
+        raise ValueError(
+            "The registry save is missing required account values: "
+            + ", ".join(missing)
+        )
+
+    account_blob = registry_data["data"]
+    if not isinstance(account_blob, str) or not account_blob:
+        raise ValueError("The registry account data payload is empty or invalid.")
+    try:
+        base64.b64decode(account_blob, validate=True)
+    except (ValueError, TypeError) as exc:
+        raise ValueError("The registry account data payload is not valid Base64.") from exc
+
+    try:
+        level = int(registry_data["level"])
+        currency = int(registry_data["currency"])
+        time_last_played = int(registry_data["time_last_played"])
+        play_duration = int(registry_data["play_duration"])
+        cloud_save_id = str(registry_data["cloud_save_id"])
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("One or more registry account values are invalid.") from exc
+
+    if level <= 1:
+        raise ValueError("Registry player level must be greater than 1 for returning-player reconstruction.")
+    if not cloud_save_id:
+        raise ValueError("The registry cloud save ID is empty.")
+    if currency < 0 or time_last_played < 0 or play_duration < 0:
+        raise ValueError("Registry account values cannot be negative.")
+
+    return {
+        "cloudSaveId": cloud_save_id,
+        "localVersion": 1,
+        "slot": 0,
+        "data": account_blob,
+        "title": registry_data.get("title"),
+        "timeLastPlayed": time_last_played,
+        "playDuration": play_duration,
+        "currency": currency,
+        "playerLevel": level,
+        "newUser": bool(registry_data["new_user"]),
+        "playerName": registry_data.get("player_name"),
+    }
+
+
+def create_initial_account_from_registry(account_path: Path, registry_data: dict) -> dict:
+    """Create account.json exclusively, without replacing an existing preservation save."""
+    account = build_initial_account_from_registry(registry_data)
+    account_path.parent.mkdir(parents=True, exist_ok=True)
+    content = (json.dumps(account, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+    descriptor = os.open(
+        str(account_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
+    )
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except Exception:
+        try:
+            account_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    return account
 
 
 def game_registry_state() -> str:
@@ -1651,6 +1752,33 @@ class LegendsPreservationGUI:
             log_preflight(f"ERROR: {failure}")
             messagebox.showerror(WINDOW_TITLE, failure, parent=self.root)
             return
+
+        if (
+            not preservation_account.exists()
+            and initial_account_approved == "returning_game_player"
+            and registry_state == "present"
+            and isinstance(level, int)
+            and level > 1
+        ):
+            try:
+                # Re-read after the verified registry backup so the account is
+                # reconstructed from the current, protected Windows save.
+                current_registry_data = read_game_registry()
+                initial_account = create_initial_account_from_registry(
+                    preservation_account, current_registry_data
+                )
+                log_preflight(
+                    "Created initial preservation account from the existing game registry "
+                    f"(player level {initial_account['playerLevel']}, localVersion 1)."
+                )
+            except Exception as exc:
+                failure = (
+                    "Could not safely reconstruct the preservation account from the game "
+                    f"registry. Startup has been cancelled. Detail: {exc}"
+                )
+                log_preflight(f"ERROR: {failure}")
+                messagebox.showerror(WINDOW_TITLE, failure, parent=self.root)
+                return
 
         self._save_current_settings(bindata)
         environment = self._prepare_environment(
