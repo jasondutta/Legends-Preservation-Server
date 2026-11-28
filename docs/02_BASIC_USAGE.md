@@ -51,7 +51,7 @@ If a backup cannot be created, the problem is recorded in the log. Existing back
 
 ### Export player backup
 
-Select **Export player backup…** to save another copy of the complete Star Trek Legends registry key as a .reg file. This includes values not displayed in the GUI, including the game's save-data blob.
+Select **Export player backup…** to save another copy of the complete Star Trek Legends registry key as a .reg file. This includes registry values that are not displayed in the GUI.
 
 ### Check and Import Backup
 
