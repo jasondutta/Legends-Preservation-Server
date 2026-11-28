@@ -6,6 +6,12 @@ It is an independent fan project. It is not an official game release and is not 
 
 > **You must already own and have the Windows Steam version of Star Trek Legends installed.** This project does not include the game or its proprietary files.
 
+## Launcher preview
+
+The Legends Preservation Server launcher provides a graphical interface for managing the local services, player backups and game settings.
+
+![Legends Preservation Server launcher](images/launcher-screenshot.png)
+
 ## Choose your download
 
 There are two different downloads. Choose the one that matches what you want to do.
@@ -17,6 +23,7 @@ There are two different downloads. Choose the one that matches what you want to 
 This is the download for normal players. Choose the latest release and follow its installation instructions.
 
 The player release includes the GUI launcher and the Python source files it runs. You must install Python once, then run the included **Set Up Legends Preservation Server.bat** file to install the required packages into a private .venv environment. You do not need to use Git or write Python code. You will still need your own copy of Star Trek Legends.
+
 
 
 ### 🛠️ I'm a developer — get the source code
