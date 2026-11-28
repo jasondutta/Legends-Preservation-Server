@@ -133,6 +133,8 @@ C:\Games\Legends Preservation Server
 
 Avoid **Program Files** and other protected Windows folders. Keep all extracted files together. The server creates its settings, logs, backups and local game-state files alongside the application.
 
+**Optional:** If you want to check that the ZIP and launcher downloaded correctly, follow the [Download and executable verification guide](06_DOWNLOAD_VERIFICATION.md).
+
 ## 6. Install the preservation server requirements
 
 Open the extracted folder and double-click:

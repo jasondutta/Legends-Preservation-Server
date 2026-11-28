@@ -7,17 +7,35 @@ concurrency:
 on:
   push:
     branches: [main]
+    tags: ["v*"]
     paths:
       - "launcher_gui.py"
       - "registry_backups.py"
-      - "images/LPS.ico"
+      - "images/**"
       - "server.py"
       - "https_endpoint_server.py"
       - "preservation_supervisor.py"
       - "preservation_supervisor_mitm.py"
+      - "account.py"
+      - "alliance.py"
+      - "pvp.py"
+      - "pvp_simulator.py"
+      - "store.py"
+      - "store_rotation.py"
+      - "bot_generator.py"
+      - "bindata_decoder.py"
+      - "server_core.py"
       - "requirements.txt"
+      - "Set Up Legends Preservation Server.bat"
       - "build_launcher.bat"
       - "requirements-build.txt"
+      - "docs/**"
+      - "README.md"
+      - "CHANGELOG.md"
+      - "server/README.md"
+      - "logs/README.md"
+      - "captures/README.md"
+      - "savegamebackups/README.md"
       - ".github/workflows/build-launcher.yml"
   workflow_dispatch:
 
@@ -50,29 +68,100 @@ jobs:
           }
 
       - name: Check Python syntax
-        run: python -m py_compile launcher_gui.py registry_backups.py server.py preservation_supervisor.py preservation_supervisor_mitm.py https_endpoint_server.py
+        run: python -m py_compile launcher_gui.py registry_backups.py server.py preservation_supervisor.py preservation_supervisor_mitm.py https_endpoint_server.py account.py alliance.py pvp.py pvp_simulator.py store.py store_rotation.py bot_generator.py bindata_decoder.py server_core.py
 
       - name: Build launcher
         run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name Legends-Preservation-Server --icon images/LPS.ico --add-data "images;images" launcher_gui.py
 
-      - name: Generate SHA-256 checksum
+      - name: Generate executable SHA-256 checksum
         shell: pwsh
         run: |
           $file = "dist/Legends-Preservation-Server.exe"
           $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
           "$hash  Legends-Preservation-Server.exe" | Out-File -FilePath "dist/SHA256SUMS.txt" -Encoding ascii
-          Write-Output "SHA256: $hash"
+          Write-Output "Executable SHA256: $hash"
 
-      - name: Upload executable and checksum
+      - name: Assemble player release ZIP
+        shell: pwsh
+        run: |
+          $version = if ("$env:GITHUB_REF" -like "refs/tags/*") {
+            "$env:GITHUB_REF_NAME"
+          } else {
+            "build-$env:GITHUB_RUN_NUMBER"
+          }
+
+          $packageRoot = "dist/package/Legends-Preservation-Server"
+          New-Item -ItemType Directory -Force $packageRoot | Out-Null
+
+          $rootFiles = @(
+            "README.md",
+            "CHANGELOG.md",
+            "Set Up Legends Preservation Server.bat",
+            "requirements.txt",
+            "account.py",
+            "alliance.py",
+            "bindata_decoder.py",
+            "bot_generator.py",
+            "https_endpoint_server.py",
+            "launcher_gui.py",
+            "preservation_supervisor.py",
+            "preservation_supervisor_mitm.py",
+            "pvp.py",
+            "pvp_simulator.py",
+            "registry_backups.py",
+            "server.py",
+            "server_core.py",
+            "store.py",
+            "store_rotation.py"
+          )
+
+          foreach ($file in $rootFiles) {
+            if (-not (Test-Path $file)) {
+              throw "Required player release file is missing: $file"
+            }
+            Copy-Item $file -Destination $packageRoot
+          }
+
+          Copy-Item "dist/Legends-Preservation-Server.exe" -Destination $packageRoot
+          Copy-Item "dist/SHA256SUMS.txt" -Destination $packageRoot
+
+          foreach ($folder in @("docs", "images", "server", "logs", "captures", "savegamebackups")) {
+            if (-not (Test-Path $folder)) {
+              throw "Required player release folder is missing: $folder"
+            }
+            Copy-Item $folder -Destination $packageRoot -Recurse
+          }
+
+          $zipName = "Legends-Preservation-Server-$version.zip"
+          $zipPath = "dist/$zipName"
+          Compress-Archive -Path $packageRoot -DestinationPath $zipPath -CompressionLevel Optimal
+
+          $zipHash = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLower()
+          "$zipHash  $zipName" | Out-File -FilePath "$zipPath.sha256" -Encoding ascii
+          Write-Output "Player ZIP: $zipName"
+          Write-Output "ZIP SHA256: $zipHash"
+
+      - name: Upload player release package
         uses: actions/upload-artifact@v7
         with:
-          name: Legends-Preservation-Server-windows
+          name: Legends-Preservation-Server-player-release
           path: |
-            dist/Legends-Preservation-Server.exe
-            dist/SHA256SUMS.txt
+            dist/Legends-Preservation-Server-*.zip
+            dist/Legends-Preservation-Server-*.zip.sha256
           if-no-files-found: error
 
-      - name: Publish executable in repository root
+      - name: Publish GitHub Release assets
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $version = "$env:GITHUB_REF_NAME"
+          $zip = Get-ChildItem "dist/Legends-Preservation-Server-$version.zip"
+          gh release create $version $zip.FullName "$($zip.FullName).sha256" --repo "$env:GITHUB_REPOSITORY" --title "Legends Preservation Server $version" --generate-notes
+
+      - name: Publish executable and checksum in repository root
+        if: github.ref == 'refs/heads/main'
         shell: pwsh
         run: |
           git fetch origin main

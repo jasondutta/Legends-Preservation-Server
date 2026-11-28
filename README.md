@@ -26,31 +26,7 @@ The player release includes the GUI launcher and the Python source files it runs
 
 
 
-### Verifying the Windows download
-
-You can verify the integrity of the downloaded Windows executable using its SHA-256 checksum.
-
-The official checksum is provided in [`SHA256SUMS.txt`](SHA256SUMS.txt).
-
-To verify your download on Windows:
-
-1. Open File Explorer and go to the folder containing `Legends-Preservation-Server.exe`.
-2. Make sure no files or folders are selected.
-3. Hold **Shift** on your keyboard, then right-click an empty area inside the folder.
-4. Select **Open PowerShell window here**. (If Windows 11 hides this option, select **Show more options** first.)
-
-PowerShell will open in that folder, ready for the command below.
-
-1. Open PowerShell in the folder containing `Legends-Preservation-Server.exe`.
-2. Run:
-
-   ```powershell
-   Get-FileHash .\Legends-Preservation-Server.exe -Algorithm SHA256
-   ```
-
-3. Compare the resulting hash with the value in `SHA256SUMS.txt`.
-
-If the values match, the executable matches the published checksum. If they differ, do not use the file until the discrepancy has been investigated.
+**Optional:** You can [check that your downloaded ZIP and launcher have not been changed or corrupted](docs/06_DOWNLOAD_VERIFICATION.md).
 
 ### 🛠️ I'm a developer — get the source code
 
