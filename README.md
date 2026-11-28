@@ -34,6 +34,13 @@ The official checksum is provided in [`SHA256SUMS.txt`](SHA256SUMS.txt).
 
 To verify your download on Windows:
 
+1. Open File Explorer and go to the folder containing `Legends-Preservation-Server.exe`.
+2. Make sure no files or folders are selected.
+3. Hold **Shift** on your keyboard, then right-click an empty area inside the folder.
+4. Select **Open PowerShell window here**. (If Windows 11 hides this option, select **Show more options** first.)
+
+PowerShell will open in that folder, ready for the command below.
+
 1. Open PowerShell in the folder containing `Legends-Preservation-Server.exe`.
 2. Run:
 
