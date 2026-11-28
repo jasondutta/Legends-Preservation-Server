@@ -166,7 +166,8 @@ jobs:
             "$env:GITHUB_REF_NAME"
           }
           $zip = Get-Item "dist/Legends-Preservation-Server-$version.zip"
-          if ("$env:GITHUB_EVENT_NAME" -eq "release") {
+          gh release view $version --repo "$env:GITHUB_REPOSITORY" 2>$null
+          if ($LASTEXITCODE -eq 0) {
             gh release upload $version $zip.FullName "$($zip.FullName).sha256" --repo "$env:GITHUB_REPOSITORY" --clobber
           } else {
             gh release create $version $zip.FullName "$($zip.FullName).sha256" --repo "$env:GITHUB_REPOSITORY" --title "Legends Preservation Server $version" --generate-notes
