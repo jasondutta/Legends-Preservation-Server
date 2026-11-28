@@ -107,7 +107,7 @@ def read_game_registry() -> dict:
                 elif lowered.startswith("0 playduration"):
                     text_value = _registry_text(value, "playDuration")
                     result["play_duration"] = int(text_value) if text_value is not None else None
-    except OSError:
+    except (OSError, ValueError, UnicodeDecodeError):
         return {}
     return result
 
