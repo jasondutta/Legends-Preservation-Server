@@ -1,0 +1,83 @@
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments and Python tooling
+.venv/
+venv/
+env/
+ENV/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Compiled/build output (keep the checked-in convenience launcher EXE)
+build/
+dist/
+*.egg-info/
+*.spec
+
+# Local configuration, credentials and certificates
+.env
+.env.*
+!.env.example
+/launcher_settings.json
+/launcher_settings.json.*
+*.reg
+*.key
+*.pem
+*.pfx
+*.p12
+*.crt
+*.cer
+
+# Local runtime state (never commit account or roster data)
+/server/*.json
+/server/*.json.*
+!/server/README.md
+
+# Player registry backups (only empty directory placeholders are tracked)
+/savegamebackups/*
+!/savegamebackups/README.md
+!/savegamebackups/permanent/
+!/savegamebackups/permanent/.gitkeep
+!/savegamebackups/rolling/
+!/savegamebackups/rolling/.gitkeep
+
+# Diagnostic captures and generated reports
+/_server_mitm_test_runtime.py
+*.db
+*.sqlite
+*.sqlite3
+/captures/*
+!/captures/README.md
+/logs/*
+!/logs/README.md
+*.log
+*.log.*
+*.mitm
+*.pcap
+*.pcapng
+*.har
+*.dump
+bindata_audit.txt
+bindata_diagnostics.txt
+
+# Temporary, backup and editor files
+*.tmp
+*.temp
+*.bak
+*.backup
+*.old
+*.orig
+*.swp
+*~
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
