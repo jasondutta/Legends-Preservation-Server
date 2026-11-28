@@ -424,7 +424,7 @@ _ACCOUNT_SERVICE = AccountService(
 
 
 # ----------------------------------------------------------------------
-# Startup save validation and fresh-player confirmation
+# Startup preservation-account validation and initialisation
 # ----------------------------------------------------------------------
 def _confirm_initial_account_start():
     """Confirm first-time preservation setup for a new or returning game player."""
@@ -470,7 +470,7 @@ def _confirm_initial_account_start():
 
 
 def _prepare_startup_save_mode():
-    """Validate an existing save, or explicitly approve a fresh install."""
+    """Validate an existing preservation save or approve first-time initialisation."""
     if os.path.exists(ACCOUNT_FILE):
         _ACCOUNT_SERVICE.validate_existing_account_file()
         print(f"Existing save game detected: {ACCOUNT_FILE}")
@@ -2606,12 +2606,15 @@ if __name__ == "__main__":
     # restarted after weeks or months still lands on the correct 14-day season.
     _ensure_current_pvp_season(startup_ts)
 
-    # IMPORTANT: passive PvP is processed BEFORE Flask starts for an existing
-    # save.  A fresh player has no User object yet, so leave PvP/Alliance
-    # background state alone until the client has created the first save.
+    # IMPORTANT: passive PvP is processed BEFORE Flask starts when an
+    # established preservation account exists. A first-time preservation
+    # installation has no User object yet, so defer simulation until the
+    # client has supplied and saved its first account snapshot.
     if fresh_player_mode:
-        print("Fresh-player install: PvP/Alliance background simulation deferred until the first save.")
-        _append_transaction_log("STARTUP fresh-player mode: PvP/Alliance background simulation deferred")
+        print("Initial preservation-account setup: PvP/Alliance background simulation deferred until the first save.")
+        _append_transaction_log(
+            "STARTUP initial preservation-account mode: PvP/Alliance background simulation deferred"
+        )
     else:
         pvp_startup_state = load_pvp_state()
         startup_pvp = get_pvp_object(pvp_startup_state)
