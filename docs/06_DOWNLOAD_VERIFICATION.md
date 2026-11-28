@@ -9,6 +9,8 @@ You will check two things:
 
 You do not need to install anything extra. Windows includes PowerShell, which can calculate SHA-256 checksums and compare them automatically.
 
+Uppercase and lowercase letters in a checksum are treated as identical, so the letter case does not need to match.
+
 ## Before you start: open PowerShell in a folder
 
 For each check, open PowerShell in the folder that contains both files needed for that check.
