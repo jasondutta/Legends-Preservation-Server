@@ -1,1 +1,1 @@
-ac8fe0d82b41c4d7812910e345acba723025e045be0c649f320be92f8611c774  Legends-Preservation-Server.exe
+bda95124691629b7fa6b7685d96725f0f38981357809991afd7820152f579d04  Legends-Preservation-Server.exe
