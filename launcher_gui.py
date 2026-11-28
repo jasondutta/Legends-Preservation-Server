@@ -1656,6 +1656,9 @@ class LegendsPreservationGUI:
         environment = self._prepare_environment(
             bindata, initial_account_approved=initial_account_approved
         )
+        # Start reading after the preflight entries, but before the supervisor
+        # can append its first output line.
+        self.last_log_position = self.log_path.stat().st_size
         self.supervisor_log = self.log_path.open("ab", buffering=0)
         command = python_command + ["-u", str(supervisor)]
         try:
@@ -1678,7 +1681,6 @@ class LegendsPreservationGUI:
         self.starting = True
         self.last_stage = "Starting Flask server…"
         self.start_started_at = time.monotonic()
-        self.last_log_position = self.log_path.stat().st_size
         self.supervisor_confirmed_ready = False
         self.status.set("Starting services…")
         self.startup_progress.configure(value=5)
