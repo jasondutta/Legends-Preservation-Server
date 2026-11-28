@@ -37,6 +37,8 @@ on:
       - "captures/README.md"
       - "savegamebackups/README.md"
       - ".github/workflows/build-launcher.yml"
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -84,7 +86,9 @@ jobs:
       - name: Assemble player release ZIP
         shell: pwsh
         run: |
-          $version = if ("$env:GITHUB_REF" -like "refs/tags/*") {
+          $version = if ("$env:GITHUB_EVENT_NAME" -eq "release") {
+            "${{ github.event.release.tag_name }}"
+          } elseif ("$env:GITHUB_REF" -like "refs/tags/*") {
             "$env:GITHUB_REF_NAME"
           } else {
             "build-$env:GITHUB_RUN_NUMBER"
@@ -151,14 +155,22 @@ jobs:
           if-no-files-found: error
 
       - name: Publish GitHub Release assets
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          $version = "$env:GITHUB_REF_NAME"
-          $zip = Get-ChildItem "dist/Legends-Preservation-Server-$version.zip"
-          gh release create $version $zip.FullName "$($zip.FullName).sha256" --repo "$env:GITHUB_REPOSITORY" --title "Legends Preservation Server $version" --generate-notes
+          $version = if ("$env:GITHUB_EVENT_NAME" -eq "release") {
+            "${{ github.event.release.tag_name }}"
+          } else {
+            "$env:GITHUB_REF_NAME"
+          }
+          $zip = Get-Item "dist/Legends-Preservation-Server-$version.zip"
+          if ("$env:GITHUB_EVENT_NAME" -eq "release") {
+            gh release upload $version $zip.FullName "$($zip.FullName).sha256" --repo "$env:GITHUB_REPOSITORY" --clobber
+          } else {
+            gh release create $version $zip.FullName "$($zip.FullName).sha256" --repo "$env:GITHUB_REPOSITORY" --title "Legends Preservation Server $version" --generate-notes
+          }
 
       - name: Publish executable and checksum in repository root
         if: github.ref == 'refs/heads/main'
