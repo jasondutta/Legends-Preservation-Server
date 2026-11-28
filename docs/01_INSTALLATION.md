@@ -65,6 +65,15 @@ The launcher expects these exact filenames:
 
 ### Install or check OpenSSL
 
+To open PowerShell, use File Explorer:
+
+1. Navigate to a folder you can easily find, such as the folder where you extracted the preservation server.
+2. Make sure no files or folders are selected.
+3. Hold **Shift** on your keyboard, then right-click an empty area inside the folder.
+4. Select **Open PowerShell window here**. (If Windows 11 hides this option, select **Show more options** first.)
+
+PowerShell will open in that folder. Keep the same window open while completing the certificate commands below.
+
 This one-time step uses OpenSSL to generate the certificate. Open PowerShell and run:
 
 ~~~powershell
