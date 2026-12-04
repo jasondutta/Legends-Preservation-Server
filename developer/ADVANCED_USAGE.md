@@ -421,14 +421,14 @@ This uses Python's built-in `unittest` test discovery to find and run the test m
 
 ### GitHub Actions test workflow
 
-The repository also has a GitHub Actions workflow named **Build Windows GUI launcher**. Pushes to the `main` and `current-server-test-sync` branches trigger it when files covered by its path filters change. It can also be started manually with **Actions → Build Windows GUI launcher → Run workflow**, where that workflow is available on the selected branch.
+The repository also has a GitHub Actions workflow named **Build Windows GUI launcher**. Pushes to the `main` branch trigger it when files covered by its path filters change. It can also be started manually with **Actions → Build Windows GUI launcher → Run workflow**, where that workflow is available on the selected branch.
 
 The workflow has two independent jobs:
 
 - **tests:** installs the server requirements and runs `python -m unittest discover -s developer/tests -v` on Windows with Python 3.12.
 - **build:** checks Python syntax, validates required launcher assets, builds the Windows GUI executable, generates its SHA-256 checksum and assembles the player release ZIP.
 
-The test job currently has `continue-on-error: true` while Windows CI compatibility is being established. This means a test failure is reported by the **tests** job but does not prevent the separate **build** job from completing. **Check the tests job itself rather than relying only on the overall workflow result or the build result.** A successful build does not prove that the unit tests passed.
+The test job currently has `continue-on-error: true`, so it is non-blocking. A test failure is reported by the **tests** job but does not prevent the separate **build** job from completing. The latest public workflow run completed successfully for both jobs, but the test job remains non-blocking until its reliability has been established over further runs. **Check the tests job itself rather than relying only on the overall workflow result or the build result.** A successful build does not prove that the unit tests passed.
 
 The workflow's test job is an additional automated check, not a replacement for running the suite locally or testing the game. The local test command above remains the direct way to validate the current checkout and Python environment.
 
