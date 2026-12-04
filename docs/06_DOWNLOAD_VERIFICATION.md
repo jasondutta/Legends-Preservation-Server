@@ -34,8 +34,8 @@ Do this before extracting the ZIP.
 
 Make sure these two files are in the same folder:
 
-- The release ZIP, for example `Legends-Preservation-Server-v1.0.0.zip`.
-- Its matching checksum file, `Legends-Preservation-Server-v1.0.0.zip.sha256`.
+- The release ZIP, for example `Legends-Preservation-Server-v1.5.0.zip`.
+- Its matching checksum file, `Legends-Preservation-Server-v1.5.0.zip.sha256`.
 
 Both files are available from the GitHub Releases page. The small `.sha256` file contains the expected SHA-256 checksum for the ZIP.
 
@@ -44,8 +44,8 @@ Both files are available from the GitHub Releases page. The small `.sha256` file
 Open PowerShell in the folder containing both files, then copy and paste this entire command:
 
 ~~~powershell
-$expected = (Get-Content .\Legends-Preservation-Server-v1.0.0.zip.sha256).Split(' ')[0].Trim()
-$actual = (Get-FileHash .\Legends-Preservation-Server-v1.0.0.zip -Algorithm SHA256).Hash
+$expected = (Get-Content .\Legends-Preservation-Server-v1.5.0.zip.sha256).Split(' ')[0].Trim()
+$actual = (Get-FileHash .\Legends-Preservation-Server-v1.5.0.zip -Algorithm SHA256).Hash
 Write-Host "Expected SHA-256: $expected"
 Write-Host "Actual SHA-256:   $actual"
 if ($actual -eq $expected) {
