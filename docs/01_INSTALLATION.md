@@ -80,7 +80,7 @@ This one-time step uses OpenSSL to generate the certificate. Open PowerShell and
 openssl version
 ~~~
 
-If Windows says that openssl is not recognised, install an OpenSSL distribution for Windows and reopen PowerShell. OpenSSL is separate from Python.
+If Windows says that openssl is not recognised, install the official Windows build from [OpenSSL Corporation's installer releases](https://github.com/openssl/installer/releases). For most Windows PCs, choose the current **x64 Visual Studio** installer, run it and enable the option to add OpenSSL to PATH. Then open a new PowerShell window and run `openssl version` again. OpenSSL is separate from Python.
 
 ### Generate the certificate and private key
 
