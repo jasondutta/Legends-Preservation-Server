@@ -25,6 +25,13 @@ This changelog begins with version **1.0.0**. Earlier development work is not li
 - Synthetic bot-versus-bot and passive-defence activity does not change the human player's normal Medals or Season Points. In active bot-versus-bot simulation, only the attacker receives normal Medal and Season Point progression; the defender remains unchanged. When the player-protection condition is enabled, both participants must remain below the human player's current Season Points ceiling, and the attacker's award cannot exceed it.
 - The synthetic simulator is a leaderboard activity approximation, not a recreation of the full in-game combat engine.
 
+### Documentation and testing
+- Added the PolyForm Noncommercial License 1.0.0 as the project's source licence and expanded the README and FAQ to explain permitted non-commercial use, modification and redistribution, and the restriction on commercial use.
+- Expanded PvP developer documentation to describe the project-maintained Python regression tests, their coverage limits and the need for in-game compatibility testing.
+- Added a Windows GitHub Actions test job to run `python -m unittest discover -s developer/tests -v` using Python 3.12, alongside the existing launcher build.
+- Documented the GitHub Actions workflow, including its separate test and build jobs and how to interpret their results.
+- Expanded Windows installation guidance with the official [OpenSSL Corporation installer releases](https://github.com/openssl/installer/releases), x64 Visual Studio installer guidance and PATH verification.
+
 ## [1.0.0] - 2026-11-27
 
 ### Added
