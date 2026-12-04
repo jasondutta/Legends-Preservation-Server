@@ -43,9 +43,21 @@ Star Trek, Star Trek Legends, associated names, logos, characters, artwork and o
 
 ## Is the project commercial? Does the owner make money from it?
 
-The project is made available as a non-commercial preservation and research effort. The project owner does not intend to sell access to the preservation server, charge players for its use or monetise the project.
+No. The project is intended to remain entirely non-commercial. The project owner does not intend to sell access to the preservation server, charge players for its use, accept payment for server access, offer paid versions or monetise the preservation server in any other way.
 
-This describes the project's current intent and is not a representation about the rights or policies of any third party.
+The same non-commercial principle applies to forks and modified versions: the software is intended to remain freely available for non-commercial use. The PolyForm Noncommercial License prohibits commercial use of the licensed software unless separate permission is granted by the relevant copyright holder. This describes the project's intent and the licence terms; it does not change the rights or policies of any third party.
+
+## What licence applies to the source code?
+
+The original software and project materials in this repository are made available under the **PolyForm Noncommercial License 1.0.0**. This is a source-available, non-commercial licence, not an OSI-approved open-source licence.
+
+It permits non-commercial use, modification and redistribution when the licence terms are followed. **Commercial use is not permitted under this licence and requires separate permission from the relevant copyright holder.** A fork, modified version or redistributed copy remains subject to the licence; changing the code does not remove the non-commercial restriction.
+
+Players are welcome to use the preservation server for personal gameplay, experimentation and research. You may modify the source code, create your own versions and share those versions with others, provided that your use and redistribution remain non-commercial and comply with the licence. Any redistributed copy must retain the applicable licence and copyright notices.
+
+The licence covers only original project materials for which the project author has licensing rights. It does not grant permission to use or distribute Star Trek intellectual property, game assets, trademarks or other third-party material. Those rights remain with their respective owners.
+
+See the repository's [LICENSE](../LICENSE) file for the complete terms.
 
 ## Does the repository distribute proprietary game code or assets?
 
