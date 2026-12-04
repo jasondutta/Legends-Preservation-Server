@@ -86,6 +86,16 @@ Legends Preservation Server is an independent, non-commercial fan preservation a
 
 All Star Trek Legends and related intellectual property remains with its respective owners. You must obtain your own legitimate copy of the game. The project does not distribute the game or a complete copy of its proprietary assets.
 
+## Licence
+
+The original software and project materials in this repository are made available under the **[PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0)**. This is a source-available, non-commercial licence; it is not an OSI-approved open-source licence.
+
+The licence permits non-commercial use, modification and redistribution, provided its terms are followed. **Commercial use is not permitted under this licence and requires separate prior permission from the relevant copyright holder.** Do not assume that making a fork, changing the code or providing a copy makes commercial distribution permissible.
+
+The licence applies only to original project materials for which the project author has licensing rights. It does not grant rights to Star Trek, Star Trek Legends, third-party software, game assets, trademarks or other material owned by others. Those rights remain with their respective owners.
+
+See [LICENSE](LICENSE) for the complete terms and [the FAQ](docs/04_FAQ.md) for further clarification.
+
 ## Developer documentation
 
 Developers and contributors should start with the [Developer resources](developer/README.md), then read the [Advanced usage and developer guide](developer/ADVANCED_USAGE.md).
