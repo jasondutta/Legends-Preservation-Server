@@ -20,6 +20,7 @@ on:
       - "alliance.py"
       - "pvp.py"
       - "pvp_simulator.py"
+      - "pvp_bot_distribution.py"
       - "store.py"
       - "store_rotation.py"
       - "bot_generator.py"
@@ -70,7 +71,7 @@ jobs:
           }
 
       - name: Check Python syntax
-        run: python -m py_compile launcher_gui.py registry_backups.py server.py preservation_supervisor.py preservation_supervisor_mitm.py https_endpoint_server.py account.py alliance.py pvp.py pvp_simulator.py store.py store_rotation.py bot_generator.py bindata_decoder.py server_core.py
+        run: python -m py_compile launcher_gui.py registry_backups.py server.py preservation_supervisor.py preservation_supervisor_mitm.py https_endpoint_server.py account.py alliance.py pvp.py pvp_simulator.py pvp_bot_distribution.py store.py store_rotation.py bot_generator.py bindata_decoder.py server_core.py
 
       - name: Build launcher
         run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name Legends-Preservation-Server --icon images/LPS.ico --add-data "images;images" launcher_gui.py
@@ -112,6 +113,7 @@ jobs:
             "preservation_supervisor_mitm.py",
             "pvp.py",
             "pvp_simulator.py",
+            "pvp_bot_distribution.py",
             "registry_backups.py",
             "server.py",
             "server_core.py",

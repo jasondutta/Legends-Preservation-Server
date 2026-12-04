@@ -53,13 +53,15 @@ If you are installing the server for the first time, follow these guides:
 
 The preservation server runs locally on your PC. It provides local services for selected game features, including:
 
-- PvP battles, opponents and leaderboards.
-- A simulated Alliance with bot members and raid activity.
-- Alliance Store offer rotation.
-- Local game-state storage so supported progress can continue between sessions.
-- A Windows launcher to start and manage the services.
+- PvP battles, Medal-based matchmaking, seasonal leaderboards and passive-defence results.
+- A persistent synthetic PvP population of 3,000 leaderboard entries, including 200 combat-ready bots.
+- Background bot-versus-bot activity that keeps the leaderboard moving between player sessions.
+- A simulated Alliance with 29 computer-controlled members and raid activity.
+- Persistent Alliance Store offer rotation.
+- Local account and game-state storage, including registry backup and restore tools.
+- A Windows launcher to start and manage the local services.
 
-Some features are simulations or approximations. This is a preservation project, not an exact copy of the original online service.
+Some features are simulations or approximations. The PvP leaderboard uses 3,000 persistent synthetic entries: 200 have generated combat teams and 2,800 are leaderboard-only. In background bot-versus-bot battles, only the attacking bot receives Medal and Season Point progression; the defender's scores remain unchanged. The player's own score is not changed by this activity. This is a preservation project, not an exact copy of the original online service.
 
 ## What you need
 

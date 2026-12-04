@@ -15,6 +15,7 @@ The repository is intended for developers and contributors. It contains the Pyth
 ## Developer guides and tools
 
 - [Advanced usage and developer guide](ADVANCED_USAGE.md) — server configuration, architecture, runtime files, logs and diagnostic modes.
+- [PvP bot population and synthetic activity](PVP_BOT_SYSTEM.md) — 3,000-entry roster design, combat subset, matchmaking, seasonal scoring, simulation scheduling and audit findings.
 - `tests/` — automated tests.
 - `diagnostics/` — read-only AssetBundle inspection and audit utilities.
 - `regenerate_pvp_bots.py` — command-line maintenance utility for deliberately regenerating the persistent PvP bot roster; see the [Advanced Usage guide](ADVANCED_USAGE.md#regenerating-the-persistent-pvp-bot-roster) before running it.

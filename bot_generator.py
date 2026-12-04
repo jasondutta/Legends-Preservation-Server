@@ -38,6 +38,7 @@ ASSET_NAMES = (
     "GSAccessoryStatGeneration",
     "GSAccessoryStatGrowth",
     "GSProperties",
+    "GSDefaultBridgeCrew",
 )
 
 class Rarity(IntEnum):
@@ -249,6 +250,7 @@ class BotGenerator:
         data["bot_equipment"] = self._load_bot_equipment(raw["GSBotEquipment"])
         data["bot_pools"] = self._load_bot_pools(raw["GSBotPools"])
         data["characters"] = self._load_characters(raw["GSCharacter"])
+        data["default_bridge_crew"] = self._load_default_bridge_crew(raw["GSDefaultBridgeCrew"])
         data["skills"] = self._load_composite_table(raw["GSSkill"])
         data["skill_upgrades"] = self._load_composite_table(raw["GSSkillUpgrade"])
         data["gears"] = self._load_gears(raw["GSGear"])
@@ -364,6 +366,86 @@ class BotGenerator:
                 "resolve": _number(_field(row, "Resolve")),
             }
         return result
+
+    @staticmethod
+    def _load_default_bridge_crew(table: Any) -> list[dict]:
+        """Load the game's default bridge stations and character assignments."""
+        result = []
+        seen_stations = set()
+
+        for key, row in _records(table):
+            station = _field(row, "bridgeStation")
+            character = _field(row, "character")
+            if not station:
+                continue
+
+            station = str(station)
+            if station == "None":
+                continue
+            if station in seen_stations:
+                raise BotGenerationError(
+                    "GSDefaultBridgeCrew contains duplicate station {!r}".format(station)
+                )
+            if not character:
+                raise BotGenerationError(
+                    "GSDefaultBridgeCrew station {!r} has no default character".format(station)
+                )
+
+            seen_stations.add(station)
+            result.append({
+                "id": _integer(_field(row, "id", default=key)),
+                "station": station,
+                "character": str(character),
+                "unlocked_level": _integer(_field(row, "unlockedLevel")),
+            })
+
+        if not result:
+            raise BotGenerationError("GSDefaultBridgeCrew contains no usable bridge stations")
+
+        return sorted(result, key=lambda row: (row["id"], row["station"]))
+
+    def _generate_team_bridge(self, character_ids: Iterable[str]) -> dict[str, Optional[str]]:
+        """Build a complete bridge manifest using bindata defaults where possible.
+
+        Default characters retain their original stations when present in the
+        generated roster. Remaining roster characters fill the first available
+        stations in the game's decoded default-station order.
+        """
+        stations = self.data["default_bridge_crew"]
+        manifest = {entry["station"]: None for entry in stations}
+        available_characters = [str(character_id) for character_id in character_ids]
+        assigned_characters = set()
+
+        # Preserve the game's default station assignment whenever that
+        # character is part of this bot's generated roster.
+        for entry in stations:
+            character_id = entry["character"]
+            if character_id in available_characters:
+                manifest[entry["station"]] = character_id
+                assigned_characters.add(character_id)
+
+        # Bot teams currently contain four characters, not a full account
+        # collection. Place any remaining characters into unoccupied stations
+        # without assigning a character more than once.
+        for character_id in available_characters:
+            if character_id in assigned_characters:
+                continue
+
+            station = next(
+                (
+                    entry["station"]
+                    for entry in stations
+                    if manifest[entry["station"]] is None
+                ),
+                None,
+            )
+            if station is None:
+                break
+
+            manifest[station] = character_id
+            assigned_characters.add(character_id)
+
+        return manifest
 
     @staticmethod
     def _load_composite_table(table: Any) -> dict[tuple, dict]:
@@ -868,7 +950,7 @@ class BotGenerator:
             "units": units,
             "gears": top_gears,
             "accessories": top_accessories,
-            "team_bridge": {},
+            "team_bridge": self._generate_team_bridge(units.keys()),
             "team_power": team_power,
             "team_attack": team_attack,
             "team_defend": team_defend,

@@ -10,10 +10,16 @@ import os
 import threading
 import time
 
+from pvp_bot_distribution import assign_bot_player_level, apply_combat_medal_distribution
+
 # Matchmaking and synthetic population
-PVP_LEADERBOARD_BOT_COUNT = 200
+PVP_LEADERBOARD_BOT_COUNT = 3000
 PVP_SEASON_LB_PAGE_SIZE = 20
 PVP_ROLLING_COMBAT_BOT_COUNT = 200
+PVP_COMBAT_MEDAL_DISTRIBUTION_VERSION = 1
+PVP_COMBAT_MEDAL_DISTRIBUTION_SIGMA_RATIO = 0.15
+PVP_COMBAT_MEDAL_REBALANCE_THRESHOLD_RATIO = 0.10
+PVP_COMBAT_MEDAL_REBALANCE_MINIMUM = 100
 PVP_MATCH_REFRESH_COUNT = 3
 PVP_MATCHED_HISTORY_LIMIT = 5
 PVP_SYNTHETIC_STARTUP_BATTLES = 20
@@ -21,25 +27,39 @@ PVP_SYNTHETIC_BATTLES_PER_UPDATE = 5
 PVP_SYNTHETIC_INTERVAL_SECONDS = 15 * 60
 PVP_SYNTHETIC_ACTIVITY_REDUCED_DAYS = 2
 PVP_SYNTHETIC_ACTIVITY_PAUSE_DAYS = 3
+PVP_SYNTHETIC_REPEAT_OPPONENT_ATTACKS = 5
 
 # Passive defence simulation
-PVP_DAILY_DEFENSE_ATTACK_COUNT = 5
-PVP_DAILY_DEFENSE_INITIAL_BACKLOG = True
+# Probability that a passive attack defeats the human player's defence.
+# Keep at zero by default; this is independent of bot-versus-bot simulation.
+PVP_PASSIVE_DEFENSE_PLAYER_LOSS_CHANCE = 0.0
+PVP_DAILY_DEFENSE_ATTACK_COUNT = 20
+PVP_DAILY_DEFENSE_INITIAL_BACKLOG = False
 PVP_PASSIVE_DEFENSE_MAX_PER_DAY = PVP_DAILY_DEFENSE_ATTACK_COUNT
+PVP_PASSIVE_DEFENSE_MAX_DAYS = 4
+PVP_PASSIVE_DEFENSE_MAX_TOTAL = PVP_PASSIVE_DEFENSE_MAX_PER_DAY * PVP_PASSIVE_DEFENSE_MAX_DAYS
 
 # Bot generation and feature progression
 PVP_BOT_POWER_MODIFIER = float(
     os.environ.get("LEGENDS_PVP_BOT_POWER_MODIFIER", "1.0")
 )
 PVP_UNLOCK_LEVEL = 8
-PVP_SEASON_BASELINE_SCORE = 0
+PVP_SEASON_BASELINE_SCORE = 50
+PVP_SEASON_OMEGA_2_RANK_LIMIT = 500
+PVP_SEASON_OMEGA_1_RANK_LIMIT = 30
+PVP_SEASON_BASELINES = {
+    **{league_id: 50 for league_id in range(0, 4)},
+    **{league_id: 100 for league_id in range(4, 9)},
+    **{league_id: 200 for league_id in range(9, 14)},
+    14: 300,
+    15: 300,
+}
 PVP_DEFENSE_MEDAL_OFFSETS = [450, 500, 550, 600, 650]
 
 # Persistent synthetic PvP population
-PVP_SYNTHETIC_POPULATION_COUNT = 200
+PVP_SYNTHETIC_POPULATION_COUNT = PVP_LEADERBOARD_BOT_COUNT
 PVP_SYNTHETIC_ABOVE_COUNT = 100
 PVP_SYNTHETIC_RANKING_VERSION = 3
-PVP_BOT_MEDAL_DISTRIBUTION_VERSION = 1
 
 # PvP history and seasons
 PVP_CLIENT_ACTIVE_HISTORY_LIMIT = 12
@@ -70,17 +90,26 @@ class PvpService:
 
     def __init__(
         self, *, state_store, roster_file, roster_version, roster_target_count,
-        population_count, ranking_version, medal_distribution_version,
+        population_count, ranking_version,
         bot_power_modifier, player_medal_provider, player_level_provider,
-        next_bot_name_provider, bot_generator_provider, decoder_provider=None
+        next_bot_name_provider, bot_generator_provider,
+        combat_count=PVP_ROLLING_COMBAT_BOT_COUNT, decoder_provider=None
     ):
         self._state_store = state_store
         self._roster_file = os.fspath(roster_file)
         self._roster_version = int(roster_version)
         self._roster_target_count = int(roster_target_count)
-        self._population_count = int(population_count)
+        self._population_count = max(0, int(population_count))
+        requested_combat_count = max(0, int(combat_count))
+        self._combat_count = min(self._population_count, requested_combat_count)
+        self._combat_count_was_clamped = requested_combat_count > self._population_count
+        if self._combat_count_was_clamped:
+            print(
+                "[PVP CONFIG] Active combat bot count "
+                f"{requested_combat_count} exceeds total population "
+                f"{self._population_count}; using {self._combat_count}."
+            )
         self._ranking_version = int(ranking_version)
-        self._medal_distribution_version = int(medal_distribution_version)
         self._bot_power_modifier = float(bot_power_modifier)
         self._player_medal_provider = player_medal_provider
         self._player_level_provider = player_level_provider
@@ -88,8 +117,8 @@ class PvpService:
         self._bot_generator_provider = bot_generator_provider
         self._decoder_provider = decoder_provider
         self._roster_cache = None
-        self._roster_distribution_version = 0
         self._roster_generation_config = None
+        self._combat_distribution_config = None
         self._roster_lock = threading.RLock()
         self._league_definitions_cache = None
         self._league_definitions_lock = threading.Lock()
@@ -100,14 +129,6 @@ class PvpService:
     # ------------------------------------------------------------------
     # Roster configuration and persistence
     # ------------------------------------------------------------------
-    @property
-    def roster_distribution_version(self):
-        return self._roster_distribution_version
-
-    @roster_distribution_version.setter
-    def roster_distribution_version(self, value):
-        self._roster_distribution_version = int(value)
-
     @property
     def roster_generation_config(self):
         return self._roster_generation_config
@@ -122,8 +143,8 @@ class PvpService:
             if isinstance(self._roster_cache, list):
                 return self._roster_cache
 
-            self._roster_distribution_version = 0
             self._roster_generation_config = None
+            self._combat_distribution_config = None
             candidate = []
 
             if os.path.exists(self._roster_file):
@@ -132,16 +153,14 @@ class PvpService:
                         document = json.load(roster_file)
 
                     if isinstance(document, dict):
-                        try:
-                            self._roster_distribution_version = max(
-                                0, int(document.get("medal_distribution_version", 0) or 0)
-                            )
-                        except (TypeError, ValueError):
-                            self._roster_distribution_version = 0
-
                         generation_config = document.get("generation_config")
                         self._roster_generation_config = (
                             generation_config if isinstance(generation_config, dict) else None
+                        )
+                        combat_distribution = document.get("combat_distribution")
+                        self._combat_distribution_config = (
+                            combat_distribution
+                            if isinstance(combat_distribution, dict) else None
                         )
                         candidate = document.get("bots", [])
                     elif isinstance(document, list):
@@ -186,8 +205,8 @@ class PvpService:
                     "Medals, seasonal scores and bounded match history persist here."
                 ),
                 "target_count": self._roster_target_count,
-                "medal_distribution_version": self._roster_distribution_version,
                 "generation_config": self._roster_generation_config,
+                "combat_distribution": self._combat_distribution_config,
                 "bots": self._roster_cache,
             }
             with open(temp_file, "w", encoding="utf-8") as roster_file:
@@ -210,60 +229,194 @@ class PvpService:
     # ------------------------------------------------------------------
     # Synthetic roster generation and population maintenance
     # ------------------------------------------------------------------
-    def rebalance_bot_medals_once(self, population):
-        """Spread persistent bot Medals across normal leagues once."""
+    def assign_initial_bot_medals(self, population):
+        """Assign a deterministic starting Medal distribution across normal leagues."""
         import random
 
-        bots = [bot for bot in population if isinstance(bot, dict) and bot.get("userid")]
+        # The 500 elite Diamond 1 entries are a separate upper-band group.
+        # All quotas together describe the intended 3,000-bot starting roster.
+        allocation = [
+            (0, "normal", 25),
+            (1, "normal", 50),
+            (2, "normal", 125),
+            (3, "normal", 300),
+            (4, "normal", 100),
+            (5, "normal", 150),
+            (6, "normal", 200),
+            (7, "normal", 250),
+            (8, "normal", 300),
+            (9, "normal", 100),
+            (10, "normal", 150),
+            (11, "normal", 200),
+            (12, "normal", 250),
+            (13, "regular_diamond", 300),
+            (13, "elite_diamond", 500),
+        ]
+        target_total = sum(item[2] for item in allocation)
+        bots = [
+            bot for bot in population
+            if isinstance(bot, dict) and bot.get("userid")
+        ]
         if not bots:
-            self._roster_distribution_version = self._medal_distribution_version
             return
 
-        seed = "stl-pvp-medal-distribution-v1:" + "|".join(
+        # Scale the allocation proportionally for non-standard roster sizes.
+        # Largest-remainder rounding guarantees that every valid bot is assigned.
+        exact_quotas = [
+            len(bots) * count / target_total for _league, _group, count in allocation
+        ]
+        quotas = [int(value) for value in exact_quotas]
+        remainder = len(bots) - sum(quotas)
+        remainder_order = sorted(
+            range(len(allocation)),
+            key=lambda index: (-(exact_quotas[index] - quotas[index]), index),
+        )
+        for index in remainder_order[:remainder]:
+            quotas[index] += 1
+
+        seed = "stl-pvp-medal-distribution-v2:" + "|".join(
             sorted(str(bot["userid"]) for bot in bots)
         )
         rng = random.Random(seed)
         bots = sorted(bots, key=lambda bot: str(bot["userid"]))
         rng.shuffle(bots)
 
-        lower_quota = {0: 3, 1: 3, 2: 6}
-        quotas = {league: min(count, len(bots)) for league, count in lower_quota.items()}
-        remaining = max(0, len(bots) - sum(quotas.values()))
-        higher_leagues = list(range(3, 14))
-        for i in range(remaining):
-            league = higher_leagues[i % len(higher_leagues)]
-            quotas[league] = quotas.get(league, 0) + 1
-
         cursor = 0
-        for league_id in range(14):
-            count = quotas.get(league_id, 0)
+        for (league_id, group, _base_count), count in zip(allocation, quotas):
             if count <= 0:
                 continue
+
             low, high = self.league_medal_range(league_id)
+            if group == "regular_diamond":
+                # Regular Diamond 1 occupies the lower 40% of its decoded range.
+                high = low + int((high - low) * 0.40)
+            elif group == "elite_diamond":
+                # Elite Diamond 1 occupies the upper 60%, above regular Diamond 1.
+                regular_high = low + int((high - low) * 0.40)
+                low = regular_high + 1
+
             assigned = bots[cursor:cursor + count]
             cursor += count
+            width = high - low
             for index, bot in enumerate(assigned):
-                if count == 1:
-                    medal = (low + high) // 2
-                else:
-                    medal = low + round((index + 1) * (high - low) / (count + 1))
+                medal = low + round(((index + 0.5) / count) * width)
                 bot["medal"] = int(medal)
                 bot["league"] = int(league_id)
                 bot["rank"] = 0
 
-        self._roster_distribution_version = self._medal_distribution_version
+        if cursor != len(bots):
+            raise RuntimeError(
+                "PvP bot Medal distribution did not assign every valid roster entry"
+            )
+
+
+    def assign_combat_bot_medals(self, population, player_medal):
+        """Select and rebalance a Gaussian combat cohort around the player's Medals.
+
+        The 3,000-entry leaderboard keeps its broad league distribution. Only
+        the 200 combat-ready identities are selected from the full roster and
+        assigned a player-centred Medal distribution. When the player advances
+        sufficiently, the nearest identities are promoted into the combat
+        cohort and the previous cohort returns to leaderboard-only duty.
+        """
+        import random
+
+        valid_bots = [
+            bot for bot in population
+            if isinstance(bot, dict) and bot.get("userid")
+            and isinstance(bot.get("medal"), (int, float))
+            and not isinstance(bot.get("medal"), bool)
+        ]
+        if not valid_bots or self._combat_count <= 0:
+            return [], False
+
+        player_medal = max(0, int(player_medal or 0))
+        player_league = self.league_for_medal(player_medal)
+        current_combat = [
+            bot for bot in valid_bots if bot.get("local_role") == "combat"
+        ]
+        config = self._combat_distribution_config
+        anchor = config.get("anchor_medal") if isinstance(config, dict) else None
+        anchor_league = config.get("anchor_league") if isinstance(config, dict) else None
+        version = config.get("version") if isinstance(config, dict) else None
+
+        needs_rebalance = (
+            version != PVP_COMBAT_MEDAL_DISTRIBUTION_VERSION
+            or not isinstance(anchor, int)
+            or len(current_combat) != min(self._combat_count, len(valid_bots))
+        )
+        if not needs_rebalance:
+            threshold = max(
+                PVP_COMBAT_MEDAL_REBALANCE_MINIMUM,
+                int(round(max(0, anchor) * PVP_COMBAT_MEDAL_REBALANCE_THRESHOLD_RATIO)),
+            )
+            needs_rebalance = (
+                abs(player_medal - anchor) >= threshold
+                or player_league != anchor_league
+            )
+
+        if not needs_rebalance:
+            return current_combat, False
+
+        # Recruit the 200 identities whose existing normal Medal totals are
+        # closest to the player. Ties are stable, so restarts do not reshuffle
+        # the cohort unnecessarily.
+        combat_population = sorted(
+            valid_bots,
+            key=lambda bot: (
+                abs(int(bot.get("medal", 0)) - player_medal),
+                str(bot.get("userid", "")),
+            ),
+        )[:min(self._combat_count, len(valid_bots))]
+        combat_ids = {str(bot["userid"]) for bot in combat_population}
+        previous_ids = {str(bot["userid"]) for bot in current_combat}
+
+        for bot in valid_bots:
+            bot["local_role"] = (
+                "combat" if str(bot["userid"]) in combat_ids else "population"
+            )
+
+        # Use the same deterministic implementation as the offline roster tool.
+        standard_deviation = apply_combat_medal_distribution(
+            combat_population,
+            player_medal,
+            self.league_for_medal,
+            version=PVP_COMBAT_MEDAL_DISTRIBUTION_VERSION,
+        )
+
+        joined = len(combat_ids - previous_ids)
+        left = len(previous_ids - combat_ids)
+        self._combat_distribution_config = {
+            "version": PVP_COMBAT_MEDAL_DISTRIBUTION_VERSION,
+            "anchor_medal": player_medal,
+            "anchor_league": player_league,
+            "standard_deviation": round(standard_deviation, 2),
+            "combat_count": len(combat_population),
+        }
+        print(
+            "[PVP COMBAT DISTRIBUTION] Rebalanced "
+            f"{len(combat_population)} combat bots around {player_medal} Medals "
+            f"(league {player_league}, sigma {standard_deviation:.1f}); "
+            f"{joined} joined and {left} left the combat cohort."
+        )
+        return combat_population, True
+
 
     def regenerate_bot_teams(self, population):
         """Replace generated team fields while retaining bot identity and history."""
         team_fields = (
             "level", "units", "gears", "accessories", "team_bridge",
-            "team_power", "team_attack", "team_defend",
+            "team_power", "team_attack", "team_defend", "avatar",
         )
         regenerated = 0
         for index, bot in enumerate(population):
             if not isinstance(bot, dict):
                 continue
-            generated = self._bot_generator_provider(index + 1)
+            userid = str(bot.get("userid", ""))
+            suffix = userid.rsplit("-", 1)[-1]
+            bot_number = int(suffix) if suffix.isdigit() else index + 1
+            bot_level = max(8, min(99, int(bot.get("level", 8))))
+            generated = self._bot_generator_provider(bot_number, player_level=bot_level)
             for field in team_fields:
                 if field in generated:
                     bot[field] = generated[field]
@@ -271,12 +424,13 @@ class PvpService:
         return regenerated
 
     def ensure_population(self, pvp):
-        """Return the canonical PvP roster, completing teams only when needed."""
+        """Return the canonical PvP roster, maintaining a player-centred combat cohort."""
         import random
 
         rng = random.SystemRandom()
         population = self.load_bot_roster()
-        player_medal = self._player_medal_provider(pvp)
+        is_new_roster = not population
+        player_medal = max(0, int(self._player_medal_provider(pvp) or 0))
         player_league = self.league_for_medal(player_medal)
         existing_names = {
             str(bot.get("username", "")) for bot in population
@@ -303,36 +457,12 @@ class PvpService:
                 "local_role": "population",
             })
 
-        had_existing_teams = any(
-            isinstance(bot, dict) and isinstance(bot.get("units"), dict) and bool(bot.get("units"))
-            for bot in population
-        )
-
-        player_level = self._player_level_provider()
-        can_generate_teams = (
-            isinstance(player_level, (int, float))
-            and not isinstance(player_level, bool)
-            and int(player_level) >= PVP_UNLOCK_LEVEL
-        )
-
+        # Normalise identity and the broad leaderboard Medal distribution
+        # before choosing the combat cohort. Population-only bots keep their
+        # existing Medals unless they are promoted into the combat cohort.
         for index, bot in enumerate(population):
             if not isinstance(bot, dict):
                 continue
-            if (
-                can_generate_teams
-                and (not isinstance(bot.get("units"), dict) or not bot.get("units"))
-            ):
-                generated = self._bot_generator_provider(index + 1)
-                for key, value in generated.items():
-                    bot.setdefault(key, value)
-                if not isinstance(bot.get("units"), dict) or not bot.get("units"):
-                    bot["units"] = generated.get("units", {})
-                for key in (
-                    "gears", "accessories", "team_bridge", "team_power",
-                    "team_attack", "team_defend", "level", "avatar"
-                ):
-                    if bot.get(key) is None:
-                        bot[key] = generated.get(key)
             if not bot.get("userid"):
                 bot["userid"] = f"bid-pvp-pop-{index + 1:04d}"
             if not bot.get("username") or not str(bot.get("username")).isascii():
@@ -347,29 +477,76 @@ class PvpService:
             if not isinstance(bot.get("matched"), dict):
                 bot["matched"] = {}
 
-            if not isinstance(bot.get("medal"), (int, float)):
+            if not isinstance(bot.get("medal"), (int, float)) or isinstance(bot.get("medal"), bool):
                 spread = 540 + player_league * 180
                 offset = rng.randint(-spread, spread)
-                medal = max(0, player_medal + offset)
-                bot["medal"] = int(medal)
+                bot["medal"] = max(0, player_medal + offset)
             bot["medal"] = max(0, int(bot.get("medal", 0)))
             bot["league"] = self.league_for_medal(bot["medal"])
-            bot["local_role"] = "population"
-            if not isinstance(bot.get("rank"), (int, float)):
+            if not isinstance(bot.get("rank"), (int, float)) or isinstance(bot.get("rank"), bool):
                 bot["rank"] = 0
-            if not isinstance(bot.get("season_points"), (int, float)):
+            if not isinstance(bot.get("season_points"), (int, float)) or isinstance(bot.get("season_points"), bool):
                 bot["season_points"] = None
 
-        if self._roster_distribution_version < self._medal_distribution_version:
-            self.rebalance_bot_medals_once(population)
-            print(
-                "PvP bot Medal distribution migrated once to version 1; identities, "
-                "teams, names, season scores and match history preserved."
-            )
+        if is_new_roster:
+            self.assign_initial_bot_medals(population)
+            print("Initial PvP bot Medal distribution assigned to the new roster.")
+
+        combat_population, _ = self.assign_combat_bot_medals(
+            population,
+            player_medal,
+        )
+
+        for bot in population:
+            if not isinstance(bot, dict):
+                continue
+            league_id = self.league_for_medal(bot.get("medal", 0))
+            bot["league"] = league_id
+            assign_bot_player_level(bot, league_id, bot.get("medal", 0), self.league_medal_range(league_id))
+
+        had_existing_teams = any(
+            isinstance(bot.get("units"), dict) and bool(bot.get("units"))
+            for bot in combat_population
+        )
+        can_generate_teams = True
+
+        team_fields = (
+            "units", "gears", "accessories", "team_bridge", "team_power",
+            "team_attack", "team_defend", "avatar",
+        )
+        combat_ids = {str(bot["userid"]) for bot in combat_population}
+        for bot in population:
+            if not isinstance(bot, dict):
+                continue
+            if str(bot.get("userid", "")) not in combat_ids:
+                for field in team_fields:
+                    bot.pop(field, None)
+
+        # Only combat-eligible identities receive generated character teams.
+        # Use each bot's roster number so a promoted identity does not inherit
+        # another bot's team merely because its position in the combat list changed.
+        if can_generate_teams:
+            for index, bot in enumerate(combat_population):
+                if not isinstance(bot.get("units"), dict) or not bot.get("units"):
+                    userid = str(bot.get("userid", ""))
+                    suffix = userid.rsplit("-", 1)[-1]
+                    bot_number = int(suffix) if suffix.isdigit() else index + 1
+                    bot_level = max(8, min(99, int(bot.get("level", 8))))
+                    generated = self._bot_generator_provider(bot_number, player_level=bot_level)
+                    for key, value in generated.items():
+                        bot.setdefault(key, value)
+                    if not isinstance(bot.get("units"), dict) or not bot.get("units"):
+                        bot["units"] = generated.get("units", {})
+                    for key in (
+                        "gears", "accessories", "team_bridge", "team_power",
+                        "team_attack", "team_defend", "level", "avatar"
+                    ):
+                        if bot.get(key) is None:
+                            bot[key] = generated.get(key)
 
         if can_generate_teams:
             current_generation_config = {
-                "player_level": int(player_level),
+                "level_distribution_version": 1,
                 "power_modifier": self._bot_power_modifier,
             }
             if self._roster_generation_config != current_generation_config:
@@ -380,26 +557,22 @@ class PvpService:
                     print(
                         "PvP bot generation settings changed "
                         f"({self._roster_generation_config!r} -> {current_generation_config!r}); "
-                        f"regenerating {len(population)} bot teams."
+                        f"regenerating {len(combat_population)} combat-ready bot teams."
                     )
-                    regenerated = self.regenerate_bot_teams(population)
-                    print(f"Regenerated PvP teams for {regenerated} persistent bots.")
+                    regenerated = self.regenerate_bot_teams(combat_population)
+                    print(f"Regenerated PvP teams for {regenerated} combat-ready bots.")
                 else:
                     print(
                         "PvP bot generation settings recorded for the newly created roster: "
                         f"{current_generation_config!r}."
                     )
                 self._roster_generation_config = current_generation_config
+
         pvp["pvp_population"] = population
         pvp["pvp_population_version"] = self._ranking_version
         pvp["pvp_population_initialised"] = True
         self.save_bot_roster()
         return population
-
-
-
-
-
 
 
     # ------------------------------------------------------------------
@@ -436,10 +609,13 @@ class PvpService:
         change = _calculate_pvp_medal_change(current, opponent_medal)
         if win:
             bot["medal"] = current + change
+            applied_change = change
         else:
             loss = change if current > 100 else 0
             bot["medal"] = max(0, current - loss)
+            applied_change = -min(current, loss)
         bot["league"] = self.league_for_medal(bot["medal"])
+        return int(applied_change)
 
     def claim_log_reward(self, state, payload):
         """Apply pvp.claim_log_reward to the shared PvP state."""
@@ -477,7 +653,7 @@ class PvpService:
     # ------------------------------------------------------------------
     @staticmethod
     def compact_snapshot(snapshot):
-        """Return the minimal snapshot supported by the PvP history UI."""
+        """Keep the complete ApiUnit shape without retaining full equipment records."""
         if not isinstance(snapshot, dict):
             return {}
         compact = {
@@ -491,12 +667,24 @@ class PvpService:
             for unit_id, unit in units.items():
                 if not isinstance(unit, dict):
                     continue
-                compact_units[str(unit_id)] = {
+                compact_unit = {
                     key: unit[key]
-                    for key in ("rank", "skills", "power")
+                    for key in ("xp", "rank", "power")
                     if key in unit
                 }
+                # ApiUnit.Clone() enumerates the unit's collection fields.
+                # Keep the slot maps and skills, but not the full top-level
+                # gear/accessory inventory records, to keep battle logs small.
+                for key in ("skills", "accessories", "gears"):
+                    value = unit.get(key)
+                    compact_unit[key] = value if isinstance(value, dict) else {}
+                compact_units[str(unit_id)] = compact_unit
         compact["units"] = compact_units
+        # ApiOpponentInfo.Clone() enumerates these top-level dictionaries,
+        # including when cloning compact battle-log snapshots.
+        compact["accessories"] = {}
+        compact["gears"] = {}
+        compact["team_bridge"] = {}
         return compact
 
     @classmethod
@@ -653,6 +841,14 @@ class PvpService:
             "team_defend", "logs", "matched",
         )
         payload = {key: pvp[key] for key in public_keys if key in pvp}
+
+        # ApiPvPInfo.Clone() in the game client enumerates these dictionaries
+        # without null checks. Always return the complete dictionary shape,
+        # including on a fresh install or when older state files omit fields.
+        for key in ("chest", "team_attack", "team_defend", "logs", "matched"):
+            if not isinstance(payload.get(key), dict):
+                payload[key] = {}
+
         if isinstance(payload.get("logs"), dict):
             payload["logs"] = cls.client_visible_logs(payload["logs"])
         return cls.strip_internal_fields(payload)
@@ -675,49 +871,37 @@ class PvpService:
         return number
 
     def make_rolling_bot(self, pvp, medal, bot_role="combat"):
-        """Generate one native/static bot with a persistent human identity."""
-        player_level = self._player_level_provider()
-        if (
-            not isinstance(player_level, (int, float))
-            or isinstance(player_level, bool)
-            or player_level < PVP_UNLOCK_LEVEL
-        ):
-            raise RuntimeError(
-                "PvP bot generation requires a known player level "
-                f"at or above {PVP_UNLOCK_LEVEL}."
-            )
+        """Generate a bot using its own Medal-derived league and player level."""
         bot_number = self.next_bot_number(pvp)
-        bot = self._bot_generator_provider(bot_number)
+        bot_medal = max(0, int(medal))
+        league_id = self.league_for_medal(bot_medal)
+        bot = {"userid": f"bid-pvp-{bot_number:04d}", "medal": bot_medal}
+        assign_bot_player_level(
+            bot, league_id, bot_medal, self.league_medal_range(league_id)
+        )
+        bot = self._bot_generator_provider(
+            bot_number, player_level=int(bot["level"])
+        )
         name, gender, language = self._next_bot_name_provider(pvp)
 
         bot["userid"] = f"bid-pvp-{bot_number:04d}"
         bot["username"] = name
         bot["bot_gender"] = gender
         bot["bot_language"] = language
-        bot["medal"] = max(0, int(medal))
-        bot["level"] = self._player_level_provider()
+        bot["medal"] = bot_medal
         bot["local_role"] = bot_role
         bot["rank"] = self.rank_for_bot_medal(pvp, bot["medal"], bot["userid"])
-        bot["league"] = int(pvp.get("league", bot.get("league", 1)))
+        bot["league"] = league_id
+        assign_bot_player_level(
+            bot, league_id, bot_medal, self.league_medal_range(league_id)
+        )
         return bot
 
     def take_rolling_bot(self, pvp):
-        """Select a persistent same-league opponent with Medal-proximity variety."""
+        """Select a persistent Medal-suitable combat opponent across all leagues."""
         import random
-
-        player_level = self._player_level_provider()
-        if (
-            not isinstance(player_level, (int, float))
-            or isinstance(player_level, bool)
-            or player_level < PVP_UNLOCK_LEVEL
-        ):
-            raise RuntimeError(
-                "PvP matchmaking is unavailable until a valid player level "
-                f"at or above {PVP_UNLOCK_LEVEL} is known."
-            )
         population = self.ensure_population(pvp)
-        player_medal = self._player_medal_provider(pvp)
-        player_league = self.league_for_medal(player_medal)
+        player_medal = max(0, int(self._player_medal_provider(pvp)))
         matched = pvp.setdefault("matched", {})
         if not isinstance(matched, dict):
             matched = {}
@@ -727,16 +911,17 @@ class PvpService:
         current_id = str(current.get("userid", "")) if isinstance(current, dict) else ""
         if current_id:
             excluded.add(current_id)
-
-        def same_league_candidates():
+        def eligible_combat_candidates():
             return [
                 bot for bot in population
                 if isinstance(bot, dict)
+                and bot.get("local_role") == "combat"
+                and isinstance(bot.get("units"), dict)
+                and bool(bot.get("units"))
                 and str(bot.get("userid", "")) not in excluded
-                and self.league_for_medal(bot.get("medal", 0)) == player_league
             ]
 
-        eligible = same_league_candidates()
+        eligible = eligible_combat_candidates()
         if not eligible:
             ordered = sorted(
                 (
@@ -749,21 +934,18 @@ class PvpService:
                 userid, _ = ordered.pop(0)
                 matched.pop(userid, None)
                 excluded.discard(userid)
-                eligible = same_league_candidates()
+                eligible = eligible_combat_candidates()
 
         if not eligible:
             matched.clear()
             excluded.clear()
             if current_id:
                 excluded.add(current_id)
-            eligible = same_league_candidates()
+            eligible = eligible_combat_candidates()
         if not eligible:
-            raise ValueError(
-                f"No same-league synthetic PvP opponent found for league {player_league}"
-            )
+            raise ValueError("No eligible synthetic PvP combat opponent found.")
 
-        low, high = self.league_medal_range(player_league)
-        similar_band = max(50, int((high - low) * 0.20))
+        similar_band = max(50, int(player_medal * 0.20))
         easier = [
             bot for bot in eligible
             if int(bot.get("medal", 0)) < player_medal - similar_band
@@ -841,6 +1023,19 @@ class PvpService:
     def opponent_client_snapshot(bot):
         """Copy a canonical bot into an ApiOpponentInfo-compatible snapshot."""
         snapshot = copy.deepcopy(bot) if isinstance(bot, dict) else {}
+        units = snapshot.get("units")
+        if isinstance(units, dict):
+            for unit in units.values():
+                if not isinstance(unit, dict):
+                    continue
+                # Older saved rosters may predate the complete ApiUnit shape.
+                # Supply safe defaults for fields cloned by the game client.
+                for key in ("skills", "accessories", "gears"):
+                    if not isinstance(unit.get(key), dict):
+                        unit[key] = {}
+                for key in ("xp", "rank", "power"):
+                    if unit.get(key) is None:
+                        unit[key] = 0
         snapshot.pop("matched", None)
         snapshot.pop("season_points", None)
         snapshot.pop("season_id", None)
@@ -871,6 +1066,13 @@ class PvpService:
         import random
 
         population = self.ensure_population(pvp)
+        combat_population = [
+            bot for bot in population
+            if isinstance(bot, dict)
+            and bot.get("local_role") == "combat"
+            and isinstance(bot.get("units"), dict)
+            and bool(bot.get("units"))
+        ]
         player_medal = self._player_medal_provider(pvp)
         excluded = {str(x) for x in (excluded_userids or set())}
         player_id = str(pvp.get("local_player_userid", "local-player-1"))
@@ -880,7 +1082,7 @@ class PvpService:
 
         if better_rank:
             candidates = [
-                bot for bot in population
+                bot for bot in combat_population
                 if isinstance(bot, dict)
                 and int(bot.get("medal", 0)) > player_medal
                 and str(bot.get("userid", "")) not in excluded
@@ -890,7 +1092,7 @@ class PvpService:
             ]
         else:
             candidates = [
-                bot for bot in population
+                bot for bot in combat_population
                 if isinstance(bot, dict)
                 and int(bot.get("medal", 0)) < player_medal
                 and str(bot.get("userid", "")) not in excluded
@@ -901,7 +1103,7 @@ class PvpService:
 
         if not candidates:
             candidates = [
-                bot for bot in population
+                bot for bot in combat_population
                 if isinstance(bot, dict)
                 and str(bot.get("userid", "")) not in excluded
                 and int(bot.get("medal", 0)) != player_medal
@@ -922,22 +1124,22 @@ class PvpService:
             return rng.randint(current + 1, upper)
         return current
 
-    def passive_bot_level(self, pvp, rng):
-        """Return a passive attacker's player level inside +/-20% of ours."""
-        current = self._player_level_provider()
+    def passive_bot_level(self, bot, rng=None):
+        """Return the attacker's own league-assigned level, independent of ours."""
+        if not isinstance(bot, dict):
+            raise ValueError("A passive attacker bot record is required.")
+        level = bot.get("level")
         if (
-            not isinstance(current, (int, float))
-            or isinstance(current, bool)
-            or current < PVP_UNLOCK_LEVEL
+            not isinstance(level, (int, float))
+            or isinstance(level, bool)
+            or not 8 <= int(level) <= 99
         ):
-            raise RuntimeError(
-                "Passive PvP requires a known player level at or above "
-                f"{PVP_UNLOCK_LEVEL}."
+            medal = max(0, int(bot.get("medal", 0)))
+            league_id = self.league_for_medal(medal)
+            level = assign_bot_player_level(
+                bot, league_id, medal, self.league_medal_range(league_id)
             )
-        current = int(current)
-        lower = max(1, int(round(current * 0.80)))
-        upper = max(lower, int(round(current * 1.20)))
-        return rng.randint(lower, upper)
+        return int(level)
 
     def apply_passive_bot_loss(self, pvp, bot):
         """Apply the normal Medal loss to a synthetic passive attacker."""
@@ -1092,35 +1294,79 @@ class PvpService:
         season_logs.pop(season_id, None)
         return True
 
-    def ensure_bot_season_points(self, roster, season_id, player_score=None):
-        """Initialise seasonal bot scores without flattening bots above the player."""
-        grouped = {}
+    @staticmethod
+    def season_points_baseline(league_id):
+        """Return the fixed starting Season Points allocation for a league."""
+        try:
+            league_id = int(league_id)
+        except (TypeError, ValueError):
+            raise ValueError(f"Invalid PvP season league ID: {league_id!r}")
+        try:
+            return PVP_SEASON_BASELINES[league_id]
+        except KeyError as exc:
+            raise ValueError(f"No Season Points baseline is defined for league {league_id}.") from exc
+
+    def season_league_assignments(self, pvp, roster):
+        """Return effective seasonal leagues for the player and local bot population.
+
+        Omega is a rank-based overlay on the combined local population (player +
+        synthetic bots). The displayed rank anchor is deliberately excluded.
+        """
+        player_userid = str(pvp.get("local_player_userid", "local-player-1"))
+        rows = [{
+            "userid": player_userid,
+            "medal": max(0, int(self._player_medal_provider(pvp) or 0)),
+            "_is_player": True,
+        }]
         for bot in roster:
             if not isinstance(bot, dict):
                 continue
-            bot["league"] = self.league_for_medal(bot.get("medal", 0))
-            grouped.setdefault(int(bot["league"]), []).append(bot)
+            rows.append({
+                "userid": str(bot.get("userid", "")),
+                "medal": max(0, int(bot.get("medal", 0) or 0)),
+                "_bot": bot,
+            })
+        rows.sort(key=lambda row: (
+            -int(row["medal"]),
+            0 if row.get("_is_player") else 1,
+            str(row["userid"]),
+        ))
 
-        for league_id, members in grouped.items():
-            members.sort(
-                key=lambda bot: (
-                    -int(bot.get("medal", 0)),
-                    str(bot.get("userid", "")),
-                )
-            )
-            count = len(members)
-            for index, bot in enumerate(members):
-                if (
-                    bot.get("season_id") != int(season_id)
-                    or not isinstance(bot.get("season_points"), (int, float))
-                ):
-                    if count <= 1:
-                        score = 50
-                    else:
-                        # Small 0-100 scale; no synthetic scores in the thousands.
-                        score = int(round(100 * (1 - index / (count - 1))))
-                    bot["season_points"] = score
-                    bot["season_id"] = int(season_id)
+        assignments = {}
+        player_league = None
+        for position, row in enumerate(rows, 1):
+            if position <= PVP_SEASON_OMEGA_1_RANK_LIMIT:
+                league_id = 15
+            elif position <= PVP_SEASON_OMEGA_2_RANK_LIMIT:
+                league_id = 14
+            else:
+                league_id = self.league_for_medal(row["medal"])
+            if row.get("_is_player"):
+                player_league = league_id
+            else:
+                assignments[str(row["userid"])] = league_id
+        if player_league is None:
+            raise RuntimeError("The local PvP ranking did not contain the player.")
+        return assignments, player_league
+
+    def ensure_bot_season_points(self, roster, season_id, pvp, player_score=None):
+        """Initialise missing bot Season Points from their effective season league.
+
+        Existing scores for the current season are preserved. Normal Medals and
+        the ordinary Medal league field are never modified here.
+        """
+        assignments, _ = self.season_league_assignments(pvp, roster)
+        for bot in roster:
+            if not isinstance(bot, dict):
+                continue
+            if (
+                bot.get("season_id") != int(season_id)
+                or not isinstance(bot.get("season_points"), (int, float))
+                or isinstance(bot.get("season_points"), bool)
+            ):
+                league_id = assignments[str(bot.get("userid", ""))]
+                bot["season_points"] = self.season_points_baseline(league_id)
+                bot["season_id"] = int(season_id)
 
     def load_season_points(self):
         """Decode and cache the official PvP season scoring table."""

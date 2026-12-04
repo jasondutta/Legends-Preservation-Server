@@ -113,6 +113,22 @@ The project does not require users to upload registry backups, local account fil
 
 Yes. Observed issues and limitations include a PvP opponent-refresh display inconsistency, reward images that may appear white, Alliance Store character-image overlap, camera movement outside the battlefield during some abilities, and an edge case where completed daily task rewards can become unclaimable after crossing a level bracket. Audio pitch also increases at maximum gameplay speed. Some causes remain unconfirmed, and some entries are game or engine limitations rather than preservation-server defects. See [5. Known bugs and limitations](05_KNOWN_BUGS.md) for details.
 
+## How many PvP bots are there?
+
+The persistent PvP leaderboard contains **3,000 synthetic entries**. Of these, **200 are combat-ready** and have generated teams. The other **2,800 are leaderboard-only** and cannot be selected for battles. This split keeps the leaderboard populated without generating and storing full teams for every entry.
+
+## Does the PvP simulation fight battles like the original game?
+
+No. Background bot-versus-bot activity is a lightweight simulation used to keep the leaderboard moving. It estimates outcomes using team power and a limited Medal influence; it does not reproduce the game's full combat engine, abilities or damage calculations.
+
+## Does the bot simulation change my Medals or Season Points?
+
+No. Background bot-versus-bot activity changes only the attacking bot's normal Medals and Season Points; the defender's scores remain unchanged. When the player-protection condition is enabled, both attacker and defender must be below your current Season Points to be eligible, and the attacker's award cannot take it above your score. Passive-defence results also leave your own normal Medals and Season Points unchanged.
+
+## Does player level affect PvP matchmaking?
+
+No. Matchmaking uses normal Medal totals and the eligible combat-ready bot pool. Player level is not a matchmaking input. Synthetic bot levels are assigned according to each bot's own normal Medal league and position.
+
 ## Could the launcher expose more simulation settings in future?
 
 Possibly. Additional controls for passive PvP activity, bot-versus-bot simulation or Alliance activity could be considered as future development if there is sufficient demand and the settings can be exposed safely. No such expansion is currently committed or promised.

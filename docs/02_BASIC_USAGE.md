@@ -59,18 +59,6 @@ The preservation server protects the game's Windows registry save independently 
 - If a registry save exists, both the permanent baseline and the new rolling backup must be created and validated before the preservation server starts. If either backup fails, startup is cancelled and the failure is recorded in the launcher and server transaction logs.
 - If no game registry save exists, no registry backup is required. This is normal for a genuinely new game player.
 
-### Automatic registry backups
-
-The preservation server protects the game's Windows registry save independently of its server-side files.
-
-- The first successful server launch creates a **permanent baseline backup** in `savegamebackups/permanent/`. It is not included in automatic rotation.
-- Each server launch creates a new **rolling backup** in `savegamebackups/rolling/`.
-- The rolling folder keeps the 10 most recent valid exports. Older exports are removed only after a new backup has been created and checked.
-- Filenames include the date, time and player level. If the level cannot be read, the filename uses `Level_Unknown`.
-- Registry exports contain private account and device information. Keep them on your PC and do not share them publicly.
-
-If a backup cannot be created, the problem is recorded in the log. Existing backups are not removed when a new export fails.
-
 ### Export player backup
 
 Select **Export player backup…** to save another copy of the complete Star Trek Legends registry key as a .reg file. This includes registry values that are not displayed in the GUI.
@@ -159,6 +147,8 @@ This is the normal button for playing the game. The launcher:
 
 The progress bar shows startup progress, while the status message reports the current stage — for example, starting the services or confirming that the server is ready. When the game exits, the status message also reports the shutdown stages and confirms when the preservation services have stopped.
 
+**First launch may take a little longer.** The first time you start the preservation server, it needs to prepare and create several files and folders that it uses to run the game locally. If **Automatically start Star Trek Legends from Steam** is enabled, this may mean you wait a little longer before the game opens. The delay depends on your PC. This is normal: once the initial files have been created, later starts should be noticeably quicker.
+
 Steam should then open the game if automatic launch is enabled. If it does not, check the startup log and try launching the game manually from Steam after confirming that the services are running.
 
 ### Launcher checkboxes
@@ -212,11 +202,12 @@ These files can help explain what happened:
 | Log category | Files and contents |
 | --- | --- |
 | Launcher | `logs/launcher.log` (normal) / `logs/launcher_mitm.log` (diagnostic) — launcher messages. |
-| Supervisor | `logs/preservation_supervisor.log` (normal) / `logs/preservation_supervisor_mitm_test.log` (diagnostic) — service startup, monitoring and shutdown. |
+| Supervisor | `logs/preservation_supervisor.log` (normal) / `logs/preservation_supervisor_mitm.log` (diagnostic) — service startup, monitoring and shutdown. |
 | Game API | `logs/flask_server.log` (normal) / `logs/flask_server_mitm_test.log` (diagnostic) — game API messages and Python errors. |
 | HTTPS | `logs/https_endpoint.log` (normal) / `logs/https_endpoint_mitm_test.log` (diagnostic) — HTTPS service messages and errors. |
 | Transactions | `logs/server_transactions.log` — game API request/response summaries and server diagnostics. |
 | Diagnostic proxy | `logs/mitmproxy_test.log` — MITM proxy messages (diagnostic mode only). |
+| Synthetic PvP battles | `logs/pvp_synthetic_battles.log` — timestamped records of background bot-versus-bot battles simulated by the local server. These are not the player's own battles or records from the original live servers. |
 | Captures | `captures/*.mitm` — captured HTTP traffic (diagnostic mode only). |
 
 Star Trek Legends also writes a separate Unity engine log, independently of the preservation server. This can contain additional game-engine errors or diagnostic messages that are not present in the server logs. On Windows, it is located at:

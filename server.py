@@ -22,15 +22,13 @@ for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
         _stream.reconfigure(errors="backslashreplace")
 
-from pvp_simulator import simulate_battles
+from pvp_simulator import simulate_battles, win_probability, sample_surviving_units
 from server_core import PvpStateStore
 from store import StoreService
 from account import AccountService
 from alliance import AllianceService
 from pvp import (
     PvpService,
-    _calculate_pvp_medal_change,
-    PVP_BOT_MEDAL_DISTRIBUTION_VERSION,
     PVP_BOT_POWER_MODIFIER,
     PVP_CLIENT_ACTIVE_HISTORY_LIMIT,
     PVP_DAILY_DEFENSE_ATTACK_COUNT,
@@ -39,6 +37,9 @@ from pvp import (
     PVP_MATCHED_HISTORY_LIMIT,
     PVP_MATCH_REFRESH_COUNT,
     PVP_PASSIVE_DEFENSE_MAX_PER_DAY,
+    PVP_PASSIVE_DEFENSE_MAX_DAYS,
+    PVP_PASSIVE_DEFENSE_MAX_TOTAL,
+    PVP_PASSIVE_DEFENSE_PLAYER_LOSS_CHANCE,
     PVP_SEASON_CHARACTER_POOL_ID,
     PVP_SEASON_DURATION,
     PVP_SEASON_LB_PAGE_SIZE,
@@ -49,6 +50,7 @@ from pvp import (
     PVP_SYNTHETIC_INTERVAL_SECONDS,
     PVP_SYNTHETIC_POPULATION_COUNT,
     PVP_SYNTHETIC_RANKING_VERSION,
+    PVP_SYNTHETIC_REPEAT_OPPONENT_ATTACKS,
     PVP_SYNTHETIC_SESSION_STATS,
     PVP_SYNTHETIC_STARTUP_BATTLES,
     PVP_UNLOCK_LEVEL,
@@ -323,6 +325,67 @@ def _append_transaction_log(message):
     with LOG_LOCK:
         with open(TRANSACTION_LOG_FILE, "a", encoding="utf-8") as f:
             f.write(line + "\n")
+
+SYNTHETIC_PVP_LOG_FILE = os.path.join(LOG_DIR, "pvp_synthetic_battles.log")
+SYNTHETIC_PVP_LOG_SEPARATOR = "-" * 60
+SYNTHETIC_PVP_LOG_COUNT = None
+
+
+def _append_synthetic_pvp_battle_log(result, medal_change):
+    """Append one human-readable synthetic PvP battle record."""
+    global SYNTHETIC_PVP_LOG_COUNT
+    attacker = result["attacker"]
+    defender = result["defender"]
+    attacker_name = str(attacker.get("username") or attacker.get("userid") or "Unknown")
+    defender_name = str(defender.get("username") or defender.get("userid") or "Unknown")
+    attacker_name = attacker_name[:26]
+    defender_name = defender_name[:26]
+
+    attacker_level = max(0, int(attacker.get("level", 0) or 0))
+    defender_level = max(0, int(defender.get("level", 0) or 0))
+    attacker_medal = max(0, int(attacker.get("medal", 0) or 0))
+    defender_medal = max(0, int(defender.get("medal", 0) or 0))
+    attacker_season_points = max(
+        0, int(result.get("attacker_season_points_after", attacker.get("season_points", 0)) or 0)
+    )
+    defender_season_points = max(
+        0, int(result.get("defender_season_points_at_battle", defender.get("season_points", 0)) or 0)
+    )
+    season_points_change = int(result.get("attacker_season_points_awarded", 0) or 0)
+    outcome = "VICTORY" if result.get("attacker_won") else "DEFEAT"
+
+    attacker_line = (
+        f"{attacker_name:<26} Level: {attacker_level:>2}   "
+        f"Medals: {attacker_medal:>5} ({medal_change:+d})   "
+        f"Season Points: {attacker_season_points:>5} ({season_points_change:+d})"
+    )
+    defender_line = (
+        f"{defender_name:<26} Level: {defender_level:>2}   "
+        f"Medals: {defender_medal:>5}         "
+        f"Season Points: {defender_season_points:>5}"
+    )
+
+    with LOG_LOCK:
+        if SYNTHETIC_PVP_LOG_COUNT is None:
+            SYNTHETIC_PVP_LOG_COUNT = 0
+            if os.path.exists(SYNTHETIC_PVP_LOG_FILE):
+                with open(SYNTHETIC_PVP_LOG_FILE, "r", encoding="utf-8") as existing_log:
+                    SYNTHETIC_PVP_LOG_COUNT = sum(
+                        1 for line in existing_log
+                        if line.startswith("[SYNTHETIC PVP] BATTLE ")
+                    )
+        SYNTHETIC_PVP_LOG_COUNT += 1
+        battle_number = SYNTHETIC_PVP_LOG_COUNT
+        timestamp = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+        with open(SYNTHETIC_PVP_LOG_FILE, "a", encoding="utf-8") as log_file:
+            log_file.write(
+                f"[{timestamp}]\n"
+                f"[SYNTHETIC PVP] BATTLE {battle_number:03d}\n"
+                f"{outcome}\n"
+                f"{attacker_line}\n"
+                f"{defender_line}\n"
+                f"{SYNTHETIC_PVP_LOG_SEPARATOR}\n"
+            )
 
 
 def _log_server_startup_banner():
@@ -627,31 +690,23 @@ def _record_bot_generation(generator, bot, mode):
     _append_transaction_log(message)
 
 
-def _generate_bindata_bot(bot_number=1, power_modifier=None):
-    """Compatibility wrapper for the in-memory native-equivalent generator."""
+def _generate_bindata_bot(bot_number=1, power_modifier=None, player_level=None):
+    """Generate a PvP bot using its assigned synthetic level, never the human level."""
     if power_modifier is None:
         power_modifier = PVP_BOT_POWER_MODIFIER
-    player_level = _player_level_for_pvp()
-    if player_level is None or player_level < PVP_UNLOCK_LEVEL:
-        raise RuntimeError(
-            "PvP bot generation is unavailable until a valid player level "
-            f"at or above {PVP_UNLOCK_LEVEL} is known."
-        )
+    if not isinstance(player_level, (int, float)) or isinstance(player_level, bool):
+        raise ValueError("A bot-specific player_level is required for PvP generation.")
+    player_level = max(8, min(99, int(player_level)))
     generator = _get_bot_generator()
     with _BOT_GENERATOR_LOCK:
-        bot = generator.generate_pvp_bot(
-            bot_number=int(bot_number),
-            player_level=player_level,
-            power_modifier=float(power_modifier),
-        )
+        bot = generator.generate_pvp_bot(bot_number=int(bot_number), player_level=player_level, power_modifier=float(power_modifier))
         _record_bot_generation(generator, bot, "pvp")
         return bot
 
 
-def generate_local_bot(bot_number=1, power_modifier=None):
-    """Generate a PvP opponent from the locally installed game's bindata."""
-    return _generate_bindata_bot(bot_number, power_modifier)
-
+def generate_local_bot(bot_number=1, power_modifier=None, player_level=None):
+    """Generate a PvP opponent using its own league-assigned player level."""
+    return _generate_bindata_bot(bot_number, power_modifier, player_level)
 
 
 # ----------------------------------------------------------------------
@@ -864,11 +919,140 @@ def _next_human_bot_name(state, used_key, registry_key=None):
                     return name, gender, lang
     raise ValueError("Human bot name pool exhausted")
 
+# PvP names use ASCII gamer-tag styles rather than relying solely on the
+# finite first-name/surname combinations. Existing saved names are retained;
+# new names are checked case-insensitively against both the used-name list and
+# the registry so a 3,000-entry roster cannot exhaust the original name pool.
+PVP_GAMER_TAG_GIVEN_NAMES = (
+    "Jason", "Steve", "John", "Alex", "Sam", "Chris", "Jordan", "Taylor",
+    "Morgan", "Jamie", "Riley", "Drew", "Casey", "Avery", "Blake", "Cameron",
+    "Dylan", "Ethan", "Liam", "Noah", "Oliver", "Mason", "Logan", "Aiden",
+    "Ryan", "Nathan", "Luke", "Jack", "Emma", "Olivia", "Mia", "Chloe",
+    "Sophie", "Zoe", "Luna", "Nova", "Raven", "Jax", "Kai", "Zane", "Max",
+    "Leo", "Finn", "Aria", "Ivy", "Skye", "Jade", "Ash", "Quinn", "Kira",
+)
+PVP_GAMER_TAG_HANDLE_WORDS = (
+    "PixelPilot", "NightOwl", "FrostByte", "ShadowRunner", "SilentEcho",
+    "CloudNine", "RetroGamer", "PixelPanda", "TurboTurtle", "LuckyLlama",
+    "MellowFellow", "SideQuest", "LevelHead", "Midnight", "SunnySide",
+    "QuickSilver", "BlueMonday", "HappyCamper", "ChillFactor",
+)
+PVP_GAMER_TAG_PREFIXES = (
+    "The", "Real", "Its", "iAm", "Mr", "Dr", "OG", "Captain", "Sir",
+)
+PVP_GAMER_TAG_SUFFIXES = (
+    "X", "Xx", "TV", "YT", "Plays", "Gaming", "HD", "GG", "77", "99",
+)
+PVP_GAMER_TAG_NUMBERS = (
+    "7", "13", "21", "42", "77", "88", "99", "123", "1990", "1992",
+    "1995", "1998", "2000", "2001", "2004", "2005", "2007", "2010",
+)
+PVP_GAMER_TAG_NAME_LANGS = tuple(
+    lang for lang, pool in PVP_BOT_NAME_POOLS.items()
+    if all(
+        str(name).isascii()
+        for group in (pool["male"], pool["female"], pool["last"])
+        for name in group
+    )
+)
+
+
 def _next_pvp_bot_name(pvp):
-    """Assign a persistent, unique human-style name to a PvP bot."""
-    return _next_human_bot_name(pvp, "pvp_bot_used_names", "pvp_bot_name_registry")
+    """Assign a persistent, unique ASCII gamer tag to a PvP bot."""
+    import random
 
+    if not isinstance(pvp, dict):
+        raise TypeError("PvP name generation requires a state dictionary.")
 
+    rng = random.SystemRandom()
+    used_values = pvp.setdefault("pvp_bot_used_names", [])
+    if not isinstance(used_values, list):
+        used_values = []
+    used = {str(value).casefold() for value in used_values}
+    registry = pvp.setdefault("pvp_bot_name_registry", {})
+    if not isinstance(registry, dict):
+        registry = {}
+        pvp["pvp_bot_name_registry"] = registry
+    used.update(str(value).casefold() for value in registry.keys())
+
+    leet_table = str.maketrans({
+        "a": "4", "e": "3", "i": "1", "o": "0", "s": "5", "t": "7",
+        "A": "4", "E": "3", "I": "1", "O": "0", "S": "5", "T": "7",
+    })
+
+    for _ in range(12000):
+        language = rng.choice(PVP_GAMER_TAG_NAME_LANGS)
+        pool = PVP_BOT_NAME_POOLS[language]
+        gender = rng.choice(("male", "female"))
+        first = rng.choice(pool[gender])
+        last = rng.choice(pool["last"])
+        gamer_name = rng.choice(PVP_GAMER_TAG_GIVEN_NAMES)
+        handle_word = rng.choice(PVP_GAMER_TAG_HANDLE_WORDS)
+        number = rng.choice(PVP_GAMER_TAG_NUMBERS)
+        suffix = rng.choice(PVP_GAMER_TAG_SUFFIXES)
+        prefix = rng.choice(PVP_GAMER_TAG_PREFIXES)
+
+        style = rng.randrange(10)
+        if style == 0:
+            candidate = first + last
+        elif style == 1:
+            candidate = gamer_name + number
+            language, gender = "en", "male"
+        elif style == 2:
+            candidate = prefix + gamer_name + suffix
+            language, gender = "en", "male"
+        elif style == 3:
+            candidate = f"Xx_{gamer_name}_xX"
+            language, gender = "en", "male"
+        elif style == 4:
+            candidate = f"The{gamer_name}{last[0]}"
+            language, gender = "en", "male"
+        elif style == 5:
+            candidate = f"{first}_{last}"
+        elif style == 6:
+            candidate = first + last + number
+        elif style == 7:
+            candidate = (first + last).translate(leet_table)
+        elif style == 8:
+            candidate = handle_word + number
+            language, gender = "en", "male"
+        else:
+            candidate = handle_word + suffix
+            language, gender = "en", "male"
+
+        if (
+            not candidate
+            or len(candidate) > 24
+            or not candidate.isascii()
+            or not all(char.isalnum() or char == "_" for char in candidate)
+        ):
+            continue
+
+        key = candidate.casefold()
+        if key in used:
+            continue
+
+        used.add(key)
+        used_values = sorted(set(str(value) for value in used_values) | {candidate})
+        pvp["pvp_bot_used_names"] = used_values
+        registry[key] = candidate
+        return candidate, gender, language
+
+    # A numeric fallback keeps allocation possible even if the random style
+    # combinations are heavily occupied by an older or externally edited save.
+    base = rng.choice(PVP_GAMER_TAG_GIVEN_NAMES)
+    for number in range(1, 1000000):
+        candidate = f"{base}{number}"
+        key = candidate.casefold()
+        if key not in used:
+            used.add(key)
+            pvp["pvp_bot_used_names"] = sorted(
+                set(str(value) for value in used_values) | {candidate}
+            )
+            registry[key] = candidate
+            return candidate, "male", "en"
+
+    raise ValueError("PvP gamer-tag name allocation exhausted")
 # PvP state is shared infrastructure: Alliance updates the player's defence
 # snapshot through this same store, while PvP owns the gameplay operations.
 _PVP_STATE_STORE = PvpStateStore(
@@ -911,7 +1095,6 @@ _PVP_SERVICE = PvpService(
     roster_target_count=PVP_SYNTHETIC_POPULATION_COUNT,
     population_count=PVP_SYNTHETIC_POPULATION_COUNT,
     ranking_version=PVP_SYNTHETIC_RANKING_VERSION,
-    medal_distribution_version=PVP_BOT_MEDAL_DISTRIBUTION_VERSION,
     bot_power_modifier=PVP_BOT_POWER_MODIFIER,
     player_medal_provider=_get_player_pvp_medal,
     player_level_provider=_player_level_for_pvp,
@@ -920,6 +1103,11 @@ _PVP_SERVICE = PvpService(
     decoder_provider=_get_bindata_decoder,
 )
 
+if _PVP_SERVICE._combat_count_was_clamped:
+    _append_transaction_log(
+        "PVP CONFIG: requested active combat bot count exceeded the total "
+        f"population; clamped to {_PVP_SERVICE._combat_count}."
+    )
 
 
 # ----------------------------------------------------------------------
@@ -942,11 +1130,6 @@ def _league_medal_range(league_id):
 def _load_pvp_bot_roster():
     """Compatibility entry point for PvP-owned roster loading."""
     return _PVP_SERVICE.load_bot_roster()
-
-
-def _rebalance_pvp_bot_medals_once(population):
-    """Compatibility entry point for PvP-owned roster Medal distribution."""
-    return _PVP_SERVICE.rebalance_bot_medals_once(population)
 
 
 def _regenerate_pvp_bot_teams(population):
@@ -991,9 +1174,9 @@ def _choose_passive_display_rank(pvp, attacker_medal, rng):
     return _PVP_SERVICE.choose_passive_display_rank(pvp, attacker_medal, rng)
 
 
-def _passive_bot_level(pvp, rng):
-    """Compatibility entry point for PvP-owned passive bot levels."""
-    return _PVP_SERVICE.passive_bot_level(pvp, rng)
+def _passive_bot_level(bot):
+    """Return a passive attacker's own league-assigned player level."""
+    return _PVP_SERVICE.passive_bot_level(bot)
 
 
 def _apply_passive_bot_loss(pvp, bot):
@@ -1060,6 +1243,16 @@ def _random_passive_attack_timestamp(start_ts, end_ts, rng):
     return rng.randint(start_ts, end_ts)
 
 
+def _passive_player_loses(rng):
+    """Roll the configured human loss chance for a passive PvP defence."""
+    try:
+        loss_chance = float(PVP_PASSIVE_DEFENSE_PLAYER_LOSS_CHANCE)
+    except (TypeError, ValueError, OverflowError):
+        loss_chance = 0.0
+    loss_chance = max(0.0, min(1.0, loss_chance))
+    return rng.random() < loss_chance
+
+
 def _simulate_daily_pvp_defenses(state, now_ts=None, previous_shutdown_ts=None):
     """Simulate passive defence logs without changing the human's PvP Medals.
 
@@ -1078,11 +1271,8 @@ def _simulate_daily_pvp_defenses(state, now_ts=None, previous_shutdown_ts=None):
         if now_ts is None:
             now_ts = int(time.time())
         now_ts = int(now_ts)
-        pvp = get_pvp_object(state)
-        pvp["local_pvp_defense_last_ts"] = now_ts
-        pvp["local_defense_last_date"] = datetime.datetime.fromtimestamp(
-            now_ts, datetime.timezone.utc
-        ).date().isoformat()
+        # Do not initialise or advance the passive cycle before PvP unlock.
+        # Its four-day window begins only when the player first becomes eligible.
         reason = "not yet available" if player_level is None else f"below unlock ({PVP_UNLOCK_LEVEL})"
         print(f"Passive PvP skipped: player level {reason}.")
         return False
@@ -1100,54 +1290,65 @@ def _simulate_daily_pvp_defenses(state, now_ts=None, previous_shutdown_ts=None):
     now_date = now_dt.date()
 
     pvp = get_pvp_object(state)
+    _ensure_player_season_points(state, season)
     roster = _ensure_pvp_population(pvp)
     _recalculate_local_pvp_ranks(pvp)
     season_id = int(season["seasonid"])
-    _ensure_bot_season_points(roster, season_id, _get_player_season_score(state))
+    _ensure_bot_season_points(roster, season_id, pvp, _get_player_season_score(state))
 
     # Passive defence is a calendar-day mechanic, not an offline-session
-    # mechanic.  Once today's batch has been generated, restarting the server
+    # mechanic. Once today's batch has been generated, restarting the server
     # later on the same UTC date must NOT generate another batch.
     #
-    # ``local_defense_last_date`` is the authoritative processed-date marker.
-    # ``local_pvp_defense_last_ts`` is retained for compatibility/diagnostics.
-    last_processed_date = None
-    last_date_value = pvp.get("local_defense_last_date")
-    if last_date_value:
-        try:
-            last_processed_date = datetime.date.fromisoformat(str(last_date_value))
-        except (TypeError, ValueError):
-            last_processed_date = None
+    # The cycle uses only its current state fields. A fresh cycle begins on
+    # the first eligible UTC date; no historical logs are inspected to infer
+    # earlier activity.
+    cycle_start_value = pvp.get("local_defense_cycle_start_date")
+    try:
+        cycle_start_date = datetime.date.fromisoformat(str(cycle_start_value))
+    except (TypeError, ValueError):
+        cycle_start_date = now_date
+        pvp["local_defense_cycle_start_date"] = cycle_start_date.isoformat()
 
-    if last_processed_date is None:
-        # Migrate older timestamp-only PvP state if present.
-        last_ts_value = pvp.get("local_pvp_defense_last_ts")
-        last_ts = None
-        try:
-            if last_ts_value is not None:
-                last_ts = int(last_ts_value)
-        except (TypeError, ValueError):
-            last_ts = None
+    last_processed_value = pvp.get("local_defense_cycle_last_processed_date")
+    try:
+        last_processed_date = datetime.date.fromisoformat(str(last_processed_value))
+    except (TypeError, ValueError):
+        # The first eligible run processes the cycle's starting date.
+        last_processed_date = cycle_start_date - datetime.timedelta(days=1)
 
-        if last_ts is not None:
-            last_processed_date = datetime.datetime.fromtimestamp(
-                last_ts, datetime.timezone.utc
-            ).date()
-        elif PVP_DAILY_DEFENSE_INITIAL_BACKLOG:
-            # Explicit first activation: seed one full day's batch now.
-            last_processed_date = now_date - datetime.timedelta(days=1)
-        elif previous_shutdown_ts is not None:
-            last_processed_date = datetime.datetime.fromtimestamp(
-                max(0, int(previous_shutdown_ts)), datetime.timezone.utc
-            ).date()
-        else:
-            last_processed_date = now_date
+    cycle_end_date = cycle_start_date + datetime.timedelta(
+        days=PVP_PASSIVE_DEFENSE_MAX_DAYS - 1
+    )
+    day_counts = pvp.get("local_defense_cycle_day_counts")
+    if not isinstance(day_counts, dict):
+        day_counts = {}
+    # Normalise persisted counters so a damaged or older state value cannot
+    # interrupt server startup.
+    normalised_day_counts = {}
+    for key, value in day_counts.items():
+        try:
+            normalised_day_counts[str(key)] = max(0, int(value))
+        except (TypeError, ValueError, OverflowError):
+            continue
+    day_counts = normalised_day_counts
+    pvp["local_defense_cycle_day_counts"] = day_counts
+
+    generated_count = pvp.get("local_defense_cycle_generated_count")
+    try:
+        generated_count = max(0, int(generated_count))
+    except (TypeError, ValueError, OverflowError):
+        generated_count = sum(day_counts.values())
+    generated_count = min(PVP_PASSIVE_DEFENSE_MAX_TOTAL, generated_count)
+    pvp["local_defense_cycle_generated_count"] = generated_count
 
     first_unprocessed_date = last_processed_date + datetime.timedelta(days=1)
 
     if first_unprocessed_date > now_date:
-        pvp["local_pvp_defense_last_ts"] = now_ts
-        pvp["local_defense_last_date"] = now_date.isoformat()
+        pvp["local_defense_cycle_last_processed_date"] = now_date.isoformat()
+        # Persist cycle metadata even when today's batch was already processed
+        # and no new battle log was created.
+        save_pvp_state(state)
         print("Passive PvP results added before Flask startup: 0")
         _append_transaction_log("Passive PvP results added before Flask startup: 0")
         return False
@@ -1159,7 +1360,8 @@ def _simulate_daily_pvp_defenses(state, now_ts=None, previous_shutdown_ts=None):
     total_losses = 0
     current_date = first_unprocessed_date
 
-    while current_date <= now_date:
+    while (current_date <= now_date and current_date <= cycle_end_date
+           and generated_count < PVP_PASSIVE_DEFENSE_MAX_TOTAL):
         day_start = datetime.datetime.combine(
             current_date, datetime.time(0, 0, 0), tzinfo=datetime.timezone.utc
         )
@@ -1175,10 +1377,16 @@ def _simulate_daily_pvp_defenses(state, now_ts=None, previous_shutdown_ts=None):
             used_timestamps = set()
             used_attackers_today = set()
 
-            for result_index in range(PVP_PASSIVE_DEFENSE_MAX_PER_DAY):
-                # This build models successful passive defences. Passive results
-                # do not alter the human's normal Medals or Season Points.
-                is_loss = False
+            day_key = current_date.isoformat()
+            already_generated_today = max(0, int(day_counts.get(day_key, 0) or 0))
+            daily_remaining = max(
+                0, PVP_PASSIVE_DEFENSE_MAX_PER_DAY - already_generated_today
+            )
+            cycle_remaining = max(
+                0, PVP_PASSIVE_DEFENSE_MAX_TOTAL - generated_count
+            )
+            attacks_today = min(daily_remaining, cycle_remaining)
+            for result_index in range(attacks_today):
                 better_rank = False
                 attacker = _choose_passive_attacker(
                     pvp, used_attackers_today, better_rank=better_rank
@@ -1201,17 +1409,43 @@ def _simulate_daily_pvp_defenses(state, now_ts=None, previous_shutdown_ts=None):
                 used_timestamps.add(attack_ts)
 
                 attacker_snapshot = dict(attacker)
-                attacker_snapshot["level"] = _passive_bot_level(pvp, rng)
+                attacker_snapshot["level"] = _passive_bot_level(attacker)
                 attacker_snapshot["rank"] = _choose_passive_display_rank(
                     pvp, int(attacker.get("medal", 0)), rng
                 )
 
-                # From the attacker's perspective this was an active loss. Apply
-                # its result without changing the defending human's values.
+                # Resolve the passive battle using the same team-power model
+                # as bot-versus-bot simulation. The player's power is the
+                # value captured from the unchanged pvp.get defence snapshot.
                 player_medal = _get_player_pvp_medal(pvp)
-                medal_gained = 0
-                bot_medal_lost = _apply_passive_bot_loss(pvp, attacker)
-                season_points_delta = {1: 35, 2: 25, 3: 15, 4: 5}[rng.randint(1, 4)]
+                # Build power from the characters actually assigned to
+                # team_defend, not every owned unit or an unverified payload
+                # field. build_player_medata resolves those IDs against the
+                # saved defence snapshot.
+                player_team = _build_player_medata(pvp)
+                player_team["medal"] = player_medal
+                # Passive defence uses its own player-loss setting. This does
+                # not affect the separate bot-versus-bot active-PvP simulator.
+                is_loss = _passive_player_loses(rng)
+
+                # Apply the normal Medal change to the synthetic participant
+                # only. The human's permanent Medal and Season Points remain
+                # untouched by passive attacks.
+                player_before = {"medal": player_medal}
+                if is_loss:
+                    bot_medal_change = _apply_synthetic_medal_change(
+                        attacker, player_before, True
+                    )
+                    season_points_delta = 50
+                else:
+                    bot_medal_change = _apply_synthetic_medal_change(
+                        attacker, player_before, False
+                    )
+                    surviving_units = sample_surviving_units(
+                        player_team, attacker, rng=rng
+                    )
+                    season_points_delta = {1: 35, 2: 25, 3: 15, 4: 5}[surviving_units]
+
                 _apply_synthetic_season_change(
                     attacker,
                     season_points_delta,
@@ -1241,8 +1475,13 @@ def _simulate_daily_pvp_defenses(state, now_ts=None, previous_shutdown_ts=None):
                     "rewarded": bool(is_loss),
                     "ts": attack_ts,
                     "medal_gained": 0,
+                    "passive": True,
                 }
 
+                generated_count += 1
+                day_counts[day_key] = already_generated_today + result_index + 1
+                pvp["local_defense_cycle_generated_count"] = generated_count
+                pvp["local_defense_cycle_day_counts"] = day_counts
                 total_added += 1
                 changed = True
                 if is_loss:
@@ -1256,18 +1495,16 @@ def _simulate_daily_pvp_defenses(state, now_ts=None, previous_shutdown_ts=None):
                     f"level {attacker_snapshot.get('level')} | "
                     f"rank {attacker_snapshot.get('rank')} | "
                     f"Medal {attacker_snapshot.get('medal')} | "
-                    f"{'LOSS' if is_loss else 'WIN'} | "
-                    f"attacker Medal loss {bot_medal_lost} | "
+                    f"{'WIN' if is_loss else 'LOSS'} | "
+                    f"attacker Medal change {bot_medal_change:+d} | "
                     f"player Medal unchanged at {player_medal}, rank {player_rank}"
                 )
 
         current_date += datetime.timedelta(days=1)
-        last_ts = int(datetime.datetime.combine(
-            current_date, datetime.time(0, 0, 0), tzinfo=datetime.timezone.utc
-        ).timestamp())
 
-    pvp["local_pvp_defense_last_ts"] = now_ts
-    pvp["local_defense_last_date"] = now_date.isoformat()
+    pvp["local_defense_cycle_generated_count"] = generated_count
+    pvp["local_defense_cycle_day_counts"] = day_counts
+    pvp["local_defense_cycle_last_processed_date"] = now_date.isoformat()
     if total_added:
         print(
             "Passive PvP results added before Flask startup: "
@@ -1280,6 +1517,10 @@ def _simulate_daily_pvp_defenses(state, now_ts=None, previous_shutdown_ts=None):
     else:
         print("Passive PvP results added before Flask startup: 0")
         _append_transaction_log("Passive PvP results added before Flask startup: 0")
+    # Persist cycle counters and the processed UTC date alongside any new
+    # logs. The caller also saves when changed; this protects exhausted-cycle
+    # state and the processed-date marker.
+    save_pvp_state(state)
     return changed
 
 
@@ -1301,9 +1542,26 @@ def _store_player_defense_snapshot(pvp, defense):
     medal = supplied_items.get("Medal") if isinstance(supplied_items, dict) else None
     if isinstance(medal, (int, float)) and not isinstance(medal, bool):
         _set_player_pvp_medal(pvp, medal)
+    # The client sends both PvP teams in its defence snapshot. pvp.get
+    # copies updated.pvp.team_attack back into User.pvp.team_attack, so
+    # omitting this field leaves the client's attack team as None.
+    team_attack = defense.get("team_attack")
+    if isinstance(team_attack, dict):
+        pvp["team_attack"] = copy.deepcopy(team_attack)
+
     team_defend = defense.get("team_defend")
     if isinstance(team_defend, dict):
         pvp["team_defend"] = copy.deepcopy(team_defend)
+
+    # Keep the client's reported overall team power in dedicated PvP state
+    # for synthetic matchmaking and passive-defence strength comparisons.
+    # This is a server-side snapshot only; the pvp.get request/response
+    # payload contract is not changed.
+    team_power = defense.get("team_power")
+    if isinstance(team_power, (int, float)) and not isinstance(team_power, bool):
+        pvp["team_power"] = max(0, int(team_power))
+    else:
+        pvp.pop("team_power", None)
     return True
 
 
@@ -1319,6 +1577,8 @@ def handle_pvp_get(request_json=None):
     incoming_payload = (request_json or {}).get("payload", {})
     if isinstance(incoming_payload, dict):
         _store_player_defense_snapshot(pvp, incoming_payload.get("defense"))
+    season, state, _ = _ensure_current_pvp_season_for_state(state, int(time.time()))
+    _ensure_player_season_points(state, season)
     _simulate_synthetic_bot_battles(state, int(time.time()))
     _record_player_pvp_activity(pvp)
 
@@ -1335,6 +1595,10 @@ def handle_pvp_get(request_json=None):
         if canonical is not None:
             pvp["oppdata"] = _pvp_opponent_client_snapshot(canonical)
     _recalculate_local_pvp_ranks(pvp)
+    # The client resolves this normal-Medal league through GSPvPLeague.ByID().
+    # Always include it in pvp.get; an absent value becomes -1 client-side and
+    # causes the PvP league and battle-log UI setup to fail.
+    pvp["league"] = _pvp_league_for_medal(_get_player_pvp_medal(pvp))
 
     if (
         (not pvp.get("oppdata") or pvp.pop("needs_new_opponent", False))
@@ -1642,25 +1906,25 @@ def _advance_pvp_season_if_needed(season, state, now_ts):
         # reward entitlement. Older entries remain in pvp_season_logs.
         _record_pvp_season_history(updated, previous)
 
+    # Preserve bot identities, permanent Medals and history across rollover.
+    # Only temporary Season Points are reset and then reinitialised from the
+    # effective league determined by the combined local Medal ranking.
+    pvp = get_pvp_object(state)
+    roster = _ensure_pvp_population(pvp)
+    for bot in roster:
+        bot["season_points"] = None
+        bot["season_id"] = None
+    # Leave the score unset so the initialiser assigns the new league baseline.
     updated["pvp_season_user"] = {
         "season": {
             "seasonid": new_seasonid,
             "start_ts": new_start_ts,
             "unitid": new_unitid,
         },
-        "medal": 0,
         "rank": 0,
-        "tierid": _PVP_SERVICE.season_tier_for_score(0),
     }
-    _set_player_season_score(state, 0)
-
-    # Preserve bot identities, normal Medals and history across season rollover.
-    # The canonical roster receives a fresh modest Season Point distribution.
-    pvp = get_pvp_object(state)
-    roster = _ensure_pvp_population(pvp)
-    for bot in roster:
-        bot["season_points"] = None
-        bot["season_id"] = None
+    _ensure_player_season_points(state, season)
+    _ensure_bot_season_points(roster, new_seasonid, pvp)
     pvp["needs_new_opponent"] = True
 
     save_pvp_season(season)
@@ -1687,27 +1951,65 @@ def _ensure_current_pvp_season(now_ts):
     return _ensure_current_pvp_season_for_state(load_pvp_state(), now_ts)
 
 
-def _ensure_bot_season_points(roster, season_id, player_score=None):
+def _ensure_bot_season_points(roster, season_id, pvp, player_score=None):
     return _PVP_SERVICE.ensure_bot_season_points(
-        roster, season_id, player_score=player_score
+        roster, season_id, pvp, player_score=player_score
     )
+
+
+def _ensure_player_season_points(state, season):
+    """Initialise the player's Season Points once for the current season.
+
+    A valid score already attached to this season is retained, including zero:
+    this avoids rewriting accumulated or otherwise legitimate in-season scores.
+    """
+    updated = state.setdefault("updated", {})
+    user_season = updated.get("pvp_season_user")
+    season_id = int(season["seasonid"])
+    existing_season_id = None
+    if isinstance(user_season, dict) and isinstance(user_season.get("season"), dict):
+        try:
+            existing_season_id = int(user_season["season"].get("seasonid"))
+        except (TypeError, ValueError):
+            existing_season_id = None
+    if (
+        existing_season_id == season_id
+        and isinstance(user_season.get("medal"), (int, float))
+        and not isinstance(user_season.get("medal"), bool)
+    ):
+        return max(0, int(user_season["medal"]))
+
+    pvp = get_pvp_object(state)
+    roster = _ensure_pvp_population(pvp)
+    _, effective_league = _PVP_SERVICE.season_league_assignments(pvp, roster)
+    baseline = _PVP_SERVICE.season_points_baseline(effective_league)
+    user_season = {
+        "season": {
+            "seasonid": season_id,
+            "start_ts": int(season["start_ts"]),
+            "unitid": season["unitid"],
+        },
+        "medal": baseline,
+        "rank": 0,
+        "tierid": _PVP_SERVICE.season_tier_for_score(baseline),
+    }
+    updated["pvp_season_user"] = user_season
+    _set_player_season_score(state, baseline)
+    return baseline
 
 
 def _apply_synthetic_season_change(bot, points_delta, player_season_score, season_id):
     """Award Season Points to a synthetic attacker without changing the player.
 
-    Passive defence results are simulated from the bot attacker's perspective.
-    The bot may gain points for its simulated loss, but is kept at or below the
-    human player's current score so passive results cannot push the player down
-    the seasonal leaderboard.
+    Passive results update only the bot's score. Do not clamp it to the human
+    player's score: bots may legitimately have more Season Points already.
     """
     if not isinstance(bot, dict):
         return 0
 
     current = max(0, int(bot.get("season_points", 0) or 0))
     delta = max(0, int(points_delta))
-    player_score = max(0, int(player_season_score or 0))
-    updated = min(player_score, current + delta)
+    updated = current + delta
     bot["season_points"] = updated
 
     bot["season_id"] = int(season_id)
@@ -1718,10 +2020,11 @@ def _build_pvp_season_leaderboard(state):
     """Build the seasonal leaderboard from the same persistent roster as PvP battles."""
     season, state, _ = _ensure_current_pvp_season_for_state(state, int(time.time()))
     pvp = get_pvp_object(state)
+    _ensure_player_season_points(state, season)
     roster = _ensure_pvp_population(pvp)
     season_id = int(season["seasonid"])
     player_score = _get_player_season_score(state)
-    _ensure_bot_season_points(roster, season_id, player_score)
+    _ensure_bot_season_points(roster, season_id, pvp, player_score)
 
     user_season = state.setdefault("updated", {}).setdefault("pvp_season_user", {})
     player_userid = str(pvp.get("local_player_userid", "local-player-1"))
@@ -1795,7 +2098,7 @@ def _apply_synthetic_medal_change(bot, opponent, win, player_medal=None):
 
 
 def _simulate_synthetic_bot_battles(state, now_ts=None, force=False, battle_budget=None):
-    """Run a bounded, unlogged batch among bots below the player's Season Points."""
+    """Run a bounded batch of attacker-authoritative synthetic PvP battles."""
     if now_ts is None:
         now_ts = int(time.time())
     now_ts = int(now_ts)
@@ -1805,6 +2108,7 @@ def _simulate_synthetic_bot_battles(state, now_ts=None, force=False, battle_budg
     player_level = _player_level_for_pvp()
     if player_level is None or player_level < PVP_UNLOCK_LEVEL:
         return False
+    _ensure_player_season_points(state, season)
     roster = _ensure_pvp_population(pvp)
     if pvp.get("in_battle") or len(roster) < 2:
         return False
@@ -1838,23 +2142,24 @@ def _simulate_synthetic_bot_battles(state, now_ts=None, force=False, battle_budg
 
     player_score = _get_player_season_score(state)
     season_id = int(season["seasonid"])
-    _ensure_bot_season_points(roster, season_id, player_score)
+    _ensure_bot_season_points(roster, season_id, pvp, player_score)
 
     results = simulate_battles(
         roster,
         player_score=player_score,
         battle_budget=battle_budget,
         now_ts=now_ts,
-        history_limit=PVP_MATCHED_HISTORY_LIMIT,
+        history_limit=PVP_SYNTHETIC_REPEAT_OPPONENT_ATTACKS,
     )
 
     for result in results:
-        winner = result["winner"]
-        loser = result["loser"]
-        winner_before = {"medal": max(0, int(winner.get("medal", 0)))}
-        loser_before = {"medal": max(0, int(loser.get("medal", 0)))}
-        _apply_synthetic_medal_change(winner, loser_before, True)
-        _apply_synthetic_medal_change(loser, winner_before, False)
+        attacker = result["attacker"]
+        defender = result["defender"]
+        defender_medal_snapshot = {"medal": max(0, int(defender.get("medal", 0)))}
+        medal_change = _apply_synthetic_medal_change(
+            attacker, defender_medal_snapshot, bool(result["attacker_won"])
+        )
+        _append_synthetic_pvp_battle_log(result, medal_change)
 
     pvp["local_synthetic_simulation_ts"] = now_ts
     if results:
@@ -1864,10 +2169,10 @@ def _simulate_synthetic_bot_battles(state, now_ts=None, force=False, battle_budg
 
         PVP_SYNTHETIC_SESSION_STATS["battles"] += len(results)
         PVP_SYNTHETIC_SESSION_STATS["first_side_wins"] += sum(
-            1 for result in results if result["winner"] is result["first"]
+            1 for result in results if result["attacker_won"]
         )
         PVP_SYNTHETIC_SESSION_STATS["second_side_wins"] += sum(
-            1 for result in results if result["winner"] is result["second"]
+            1 for result in results if not result["attacker_won"]
         )
         eligible_count = sum(
             1 for bot in roster
@@ -1896,6 +2201,7 @@ def handle_pvp_get_season(request_json=None):
     season, state, _ = _ensure_current_pvp_season(int(time.time()))
     pvp = get_pvp_object(state)
     _remember_pvp_identity(pvp, request_json or {})
+    _ensure_player_season_points(state, season)
     updated = state.setdefault("updated", {})
 
     user_season = updated.get("pvp_season_user")
@@ -1935,33 +2241,91 @@ def handle_pvp_get_season(request_json=None):
 
 def _paginate_pvp_season_leaderboard(leaderboard, request_payload=None):
     """
-    Return one 20-entry page using a local offset cursor.
+    Return one 20-entry page using a local 64-bit composite medal cursor.
 
-    The original service's medal-key algorithm is unknown. The preservation
-    server therefore uses the requested long value as an opaque page offset,
-    while retaining the original response shape and rank-based user keys.
+    The original service's lower 32-bit cursor algorithm is unknown. The
+    preservation server uses the Season Points value in the upper 32 bits and
+    a deterministic per-score tie-breaker in the lower 32 bits. The client
+    starts with medal_key=0 and requests subsequent pages with search_op="down".
     """
     request_payload = request_payload if isinstance(request_payload, dict) else {}
     try:
-        offset = max(0, int(request_payload.get("medal_key", 0) or 0))
+        medal_key = int(request_payload.get("medal_key", 0) or 0)
     except (TypeError, ValueError, OverflowError):
-        offset = 0
+        medal_key = 0
 
+    # A zero cursor with no search operation is the initial leaderboard
+    # request. A zero cursor with "down" means the client has reached the end;
+    # return an empty page rather than restarting from rank 1.
+    medal_key = max(0, medal_key)
+    search_op = str(request_payload.get("search_op", "") or "").strip().lower()
+    if medal_key == 0 and search_op == "down":
+        return {
+            "users": {},
+            "prev_medal_key": 0,
+            "next_medal_key": 0,
+        }
+
+    # Non-zero cursors are exclusive: the next page contains entries with a
+    # smaller composite key.
     users = leaderboard.get("users", {})
     if not isinstance(users, dict):
         users = {}
 
-    # The canonical builder inserts users in ascending rank order.
+    # Keep the canonical rank order. Within an equal-score group, this order
+    # already reflects the leaderboard's human-first / userid tie-breaking.
     ranked_users = list(users.items())
     ranked_users.sort(key=lambda item: int(item[1].get("rank", item[0])))
 
-    page_size = PVP_SEASON_LB_PAGE_SIZE
-    page = ranked_users[offset:offset + page_size]
-    page_users = {str(key): value for key, value in page}
+    # Compose a signed-64-bit-safe cursor:
+    #     (Season Points << 32) | tie_breaker
+    # The lower half counts down from 0xFFFFFFFF within each equal-score group,
+    # so the composite cursor decreases in the same order as leaderboard rank.
+    lower_mask = 0xFFFFFFFF
+    max_signed_long = 0x7FFFFFFFFFFFFFFF
+    cursor_entries = []
+    previous_medal = None
+    tie_index = 0
 
-    previous_key = max(0, offset - page_size) if offset > 0 else 0
-    next_offset = offset + page_size
-    next_key = next_offset if next_offset < len(ranked_users) else 0
+    for key, user in ranked_users:
+        score = max(0, int(user.get("medal", 0) or 0))
+        if score != previous_medal:
+            previous_medal = score
+            tie_index = 0
+
+        if score > 0x7FFFFFFF:
+            raise ValueError(
+                "Season Points exceed the signed 64-bit leaderboard cursor range"
+            )
+        if tie_index > lower_mask:
+            raise ValueError("Too many equal-score entries for leaderboard cursor")
+
+        tie_breaker = lower_mask - tie_index
+        cursor = (score << 32) | tie_breaker
+        if cursor > max_signed_long:
+            raise ValueError("Leaderboard cursor exceeds the signed 64-bit range")
+
+        cursor_entries.append((cursor, key, user))
+        tie_index += 1
+
+    if medal_key == 0:
+        eligible_entries = cursor_entries
+    else:
+        eligible_entries = [
+            entry for entry in cursor_entries if entry[0] < medal_key
+        ]
+
+    page_size = PVP_SEASON_LB_PAGE_SIZE
+    page = eligible_entries[:page_size]
+    page_users = {
+        str(key): value
+        for _, key, value in page
+    }
+
+    # The client only issues downward pagination requests. Keep the previous
+    # cursor field for API compatibility, but do not implement an "up" mode.
+    previous_key = 0
+    next_key = page[-1][0] if len(eligible_entries) > page_size and page else 0
 
     return {
         "users": page_users,
@@ -1974,8 +2338,8 @@ def handle_pvp_get_season_lb(request_json=None):
     """
     pvp.get_season_lb
 
-    Return one page of the seasonal leaderboard. The original server's cursor
-    algorithm is unavailable, so medal_key is implemented as a page offset.
+    Return one page of the seasonal leaderboard. Initial requests use cursor
+    zero; the client's "down" requests use the previous page's final cursor.
     """
     request_json = request_json if isinstance(request_json, dict) else {}
     request_payload = request_json.get("payload", {})
@@ -2030,12 +2394,30 @@ def handle_pvp_finish(payload, request_json=None):
     """
     pvp.finish
 
-    Normal Medal and Season Points are updated locally. A provided client
-    'medal' value is treated as the authoritative post-battle normal Medal;
-    'season_medal' is treated as the recovered Season Points delta.
+    The live game client calculates and submits the authoritative post-battle
+    Medal total and the Season Points awarded for the battle. The server stores
+    those values, updates rankings/history, and returns the normal PvP state.
+    Bot-vs-bot reward calculations remain in the synthetic simulator.
     """
+    # The original client supplies both values on completed battles. Do not
+    # silently substitute preservation-server reward calculations if either
+    # field is absent: that would diverge from the original client behaviour.
+    medal_value = payload.get("medal")
+    season_value = payload.get("season_medal")
+    if (
+        not isinstance(medal_value, (int, float))
+        or isinstance(medal_value, bool)
+    ):
+        raise ValueError("pvp.finish requires the client-calculated medal total")
+    if (
+        not isinstance(season_value, (int, float))
+        or isinstance(season_value, bool)
+    ):
+        raise ValueError("pvp.finish requires the client-calculated season_medal award")
+
     state = load_pvp_state()
-    _ensure_current_pvp_season_for_state(state, int(time.time()))
+    season, state, _ = _ensure_current_pvp_season_for_state(state, int(time.time()))
+    _ensure_player_season_points(state, season)
     pvp = get_pvp_object(state)
     _remember_pvp_identity(pvp, request_json or {})
     _record_player_pvp_activity(pvp)
@@ -2058,30 +2440,20 @@ def handle_pvp_finish(payload, request_json=None):
     if enemies_remaining is not None:
         pvp["enemiesRemaining"] = enemies_remaining
 
-    # Normal PvP Medal.
-    if "medal" in payload and isinstance(payload.get("medal"), (int, float)):
-        new_player_medal = max(0, int(payload["medal"]))
-        medal_gained = new_player_medal - previous_player_medal
-        _set_player_pvp_medal(pvp, new_player_medal)
-    else:
-        opponent = pvp.get("oppdata") or {}
-        opponent_medal = int(opponent.get("medal", previous_player_medal))
-        gain = _calculate_pvp_medal_change(previous_player_medal, opponent_medal)
-        if win:
-            medal_gained = gain
-        else:
-            medal_gained = -gain if previous_player_medal > 100 else 0
-        _set_player_pvp_medal(pvp, previous_player_medal + medal_gained)
+    # The client submits the full post-battle total, not a Medal delta.
+    # Preserve it as supplied; calculate the difference only for battle history.
+    new_player_medal = int(medal_value)
+    medal_gained = new_player_medal - previous_player_medal
+    _set_player_pvp_medal(pvp, new_player_medal)
+    # League is a server-owned part of ApiPvPInfo. Resolve it from the game's
+    # decoded league table so the response reflects the submitted total.
+    pvp["league"] = _pvp_league_for_medal(new_player_medal)
 
-    # Rebuild the synthetic normal-PvP rank after the player's Medal changes.
-    # Season Points and the seasonal leaderboard remain completely separate.
+    # Rebuild normal-PvP ranks from the client's updated Medal total.
     _recalculate_local_pvp_ranks(pvp)
 
-    # Season Points.
-    if isinstance(payload.get("season_medal"), (int, float)):
-        season_delta = int(payload["season_medal"])
-    else:
-        season_delta = _PVP_SERVICE.calculate_season_points(win, enemies_remaining)
+    # season_medal is the award for this battle, so add it to the stored total.
+    season_delta = int(season_value)
     new_season_score = _set_player_season_score(
         state,
         _get_player_season_score(state) + season_delta,
@@ -2105,9 +2477,8 @@ def handle_pvp_finish(payload, request_json=None):
     # Season Points; synthetic bot results are handled by the separate simulator.
     _sync_pvp_season_user(state)
 
-    # Prepare the next opponent now, rather than leaving the just-completed
-    # opponent in oppdata until the next pvp.get. This is also what makes the
-    # post-battle screen feel like a live queue of opponents.
+    # Prepare the next opponent before responding. Keep this lifecycle step
+    # intact: the client expects a fresh oppdata after a completed battle.
     _new_pvp_opponent(pvp)
     pvp["match_count"] = 0
     pvp["needs_new_opponent"] = False
@@ -2121,6 +2492,8 @@ def handle_pvp_finish(payload, request_json=None):
     print(f"  Normal Medal change: {medal_gained:+d} -> {_get_player_pvp_medal(pvp)}")
     print(f"  Season Points change: {season_delta:+d} -> {new_season_score}")
 
+    # Keep the existing ApiPvPInfo-shaped payload. public_payload() supplies
+    # required empty dictionaries and strips server-only fields.
     return {"updated": {"pvp": _public_pvp_payload(pvp)}}
 
 
@@ -2290,7 +2663,6 @@ def handle_command(cmd, payload, request_json):
 
     if cmd == "alliance.accept":
         return _ALLIANCE_SERVICE.handle_alliance_accept(payload, request_json)
-
     if cmd == "alliance.reject":
         return _ALLIANCE_SERVICE.handle_alliance_reject(payload, request_json)
 
@@ -2514,7 +2886,8 @@ if __name__ == "__main__":
     print("      Handles PvP battle-log rewards and read status.")
     print("    pvp.claim_season_reward")
     print("      Processes PvP season reward claims.")
-    print("    - Canonical 200-bot roster in server/pvp_bots.json")
+    print("    - Canonical 3,000-entry PvP population in server/pvp_bots.json")
+    print("    - 200 combat-ready bots shared by active matchmaking and passive defence")
     print("    - Shared active, passive and seasonal bot identities")
     print("    - Bounded bot-versus-bot active-PvP simulation with human rank protection")
     print(f"    - {PVP_PASSIVE_DEFENSE_MAX_PER_DAY} passive defence logs per UTC calendar day; human Medals and Season Points unchanged")
@@ -2671,7 +3044,6 @@ if __name__ == "__main__":
     print()
     print(f"Listening on http://{HOST}:{PORT}/")
     print()
-
     try:
         app.run(
             host=HOST,

@@ -4,6 +4,27 @@ All notable changes to **Legends Preservation Server** are documented here.
 
 This changelog begins with version **1.0.0**. Earlier development work is not listed as individual release entries.
 
+## [1.5.0] - Unreleased
+
+### Added
+- Expanded the persistent PvP leaderboard population to 3,000 synthetic entries: 200 combat-ready bots and 2,800 leaderboard-only entries.
+- Added bounded Gaussian Medal distribution for the combat cohort, anchored to the player's normal Medal total.
+- Added deterministic league-based player levels and generated combat teams only for the 200 combat-ready bots.
+- Added background bot-versus-bot simulation with scheduled activity, Season Points progression, Medal changes and recent-opponent history.
+- Added bounded passive-defence cycles, with up to 20 results per UTC date across a maximum four-day cycle.
+- Added timestamped entries to the synthetic PvP battle log.
+- Added a dedicated PvP roster regeneration utility with dry-run mode, validation and timestamped backups.
+
+### Changed
+- PvP matchmaking now samples eligible combat-ready bots across the global Medal population rather than restricting candidates to the player's current league.
+- Matchmaking similarity is based on 20% of the player's normal Medals, with a minimum band of 50 Medals and weighted easier/similar/harder categories.
+- Updated developer documentation to describe the current roster, matchmaking, simulation, regeneration and known limitations.
+
+### Notes
+- Player level is not used as a PvP matchmaking input. Bot levels are assigned from each bot's own normal Medal league and position.
+- Synthetic bot-versus-bot and passive-defence activity does not change the human player's normal Medals or Season Points. In active bot-versus-bot simulation, only the attacker receives normal Medal and Season Point progression; the defender remains unchanged. When the player-protection condition is enabled, both participants must remain below the human player's current Season Points ceiling, and the attacker's award cannot exceed it.
+- The synthetic simulator is a leaderboard activity approximation, not a recreation of the full in-game combat engine.
+
 ## [1.0.0] - 2026-11-27
 
 ### Added

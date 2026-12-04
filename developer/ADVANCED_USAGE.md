@@ -11,19 +11,20 @@ The current launcher and supervisor target Windows. Registry operations, process
 | launcher_gui.py | Tkinter GUI, registry backup/import, settings, validation and readiness checks. |
 | Set Up Legends Preservation Server.bat | Creates the local .venv environment and installs the player runtime requirements. |
 | preservation_supervisor.py | Starts Flask and HTTPS, monitors Star Trek.exe, and shuts services down when the game exits. |
-| preservation_supervisor_mitm_test.py | Diagnostic supervisor: Flask on port 5000 behind headless mitmdump on port 80; records a flow file and shuts down services. |
+| preservation_supervisor_mitm.py | Diagnostic supervisor: Flask on port 5000 behind headless mitmdump on port 80; records a flow file and shuts down services. |
 | server.py | Flask HTTP boundary, API request dispatch, startup/shutdown and cross-service orchestration. |
 | https_endpoint_server.py | Serves the local endpoint JSON over HTTPS on port 443. |
 | bot_generator.py | Generates PvP and Alliance opponents from the installed game's Unity AssetBundle. |
 | bindata_decoder.py | Reads selected TextAssets from the local bindata bundle in memory. |
 | pvp_simulator.py | Synthetic PvP battle simulation helpers. |
+| pvp_bot_distribution.py | Shared deterministic Medal distribution and league-based bot-level assignment used by the live PvP service and roster regeneration utility. |
 | server_core.py | Shared infrastructure, including the persistent PvP state store and shared coordination primitives. |
 | account.py | Account API and account-related state handling. |
 | alliance.py | Alliance API, local membership, bot roster coordination, raid activity and Alliance history. |
 | pvp.py | PvP service logic, opponent roster, matchmaking, passive defence, battle logs and season calculations. |
 | store.py | Alliance Store API and coordination with the rotation service. |
 | store_rotation.py | Alliance Store offer selection, daily rotation and persisted rotation state. |
-| developer/regenerate_pvp_bots.py | One-off command-line utility for regenerating the generated team data in the persistent PvP bot roster. |
+| developer/regenerate_pvp_bots.py | One-off command-line utility for regenerating and validating the persistent PvP bot roster, including its Medal distribution, league-based levels and combat teams. |
 
 ## Python service architecture
 
@@ -32,7 +33,7 @@ The code is split by responsibility rather than keeping every feature handler in
 - **server.py** is the Flask HTTP boundary. It receives and dispatches game API requests, manages startup and shutdown, and coordinates operations that cross feature-service boundaries.
 - **server_core.py** contains shared infrastructure used by the services. It is not intended to become a general home for unrelated feature logic.
 - **account.py**, **alliance.py**, **pvp.py** and **store.py** own their respective feature-specific business logic.
-- **bot_generator.py**, **pvp_simulator.py**, **bindata_decoder.py** and **store_rotation.py** remain focused supporting modules for reusable generation, simulation, data decoding and rotation work.
+- **bot_generator.py**, **pvp_simulator.py**, **pvp_bot_distribution.py**, **bindata_decoder.py** and **store_rotation.py** remain focused supporting modules for reusable generation, simulation, data decoding and rotation work.
 
 Feature services are kept independent rather than importing and calling one another directly. Where a feature needs shared state or another service's information, the dependency is supplied through shared infrastructure or an explicit provider. The Flask layer remains responsible for orchestration when a request spans multiple services.
 
@@ -162,7 +163,7 @@ Install mitmproxy into the project's virtual environment, then run the diagnosti
 
 ~~~powershell
 .\.venv\Scripts\python.exe -m pip install mitmproxy
-.\.venv\Scripts\python.exe preservation_supervisor_mitm_test.py
+.\.venv\Scripts\python.exe preservation_supervisor_mitm.py
 ~~~
 
 The diagnostic supervisor checks the local .venv Scripts folder for mitmdump.exe before falling back to PATH. The normal player setup does not install mitmproxy.
@@ -232,96 +233,137 @@ To change the default in code, edit the environment-variable fallback in **serve
 
 ### Local PvP matchmaking approximation
 
-The original online matchmaking algorithm has not been recovered. `_take_rolling_pvp_bot()` in **server.py** implements the following local approximation:
+The original online matchmaking algorithm has not been recovered. The current local implementation in **pvp.py** uses a global Medal-based candidate pool rather than restricting candidates to the player's current league.
 
-1. Determine the player's current league from their Medal total and retain only bots in that same league.
-2. Exclude the current opponent and recently matched bots where possible. When the pool is exhausted, expire the oldest match history; if necessary, clear the match window while retaining the current opponent exclusion.
-3. Calculate `similar_band = max(50, int((league_high - league_low) * 0.20))`.
-4. Classify candidates as easier (`bot_medal < player_medal - similar_band`), similar (absolute Medal difference within the band), or harder (`bot_medal > player_medal + similar_band`).
-5. Select a category using weights of 30% easier, 40% similar and 30% harder. Empty categories are omitted and the remaining weights are normalised.
-6. Choose a random candidate from the selected category.
+1. Load eligible bots from the 200 combat-ready subset. Population-only entries and bots without a usable generated team are excluded.
+2. Exclude the current opponent and recently matched opponents where possible. The human-opponent history is limited to five entries; the existing history-expiry path is used when the candidate pool is exhausted.
+3. Calculate the similarity band from the player's normal Medal total:
 
-This formula is a tested local approximation, not a claim about the original server's implementation. The GUI's PvP difficulty modifier is independent of this selection logic: it changes the native `GSBotTeamComp` progression profile used to build an opponent team.
+~~~python
+similar_band = max(50, int(player_medal * 0.20))
+~~~
 
-The separate Medal change calculation is in `_calculate_pvp_medal_change()`. It uses the opponent/player Medal difference in 400-Medal buckets, then applies a logistic-style curve to produce the change amount. Keep this separate from the matchmaking category weights; they serve different purposes.
+4. Divide candidates into easier, similar and harder categories using their normal Medal totals relative to that band.
+5. Select categories with weights of 30% easier, 40% similar and 30% harder. Empty categories are omitted and the remaining weights are normalised.
+6. Select a random candidate from the chosen category, then refresh its league and rank from its current normal Medal value.
 
+Player level and team power are **not** matchmaking inputs. Team power affects the separate synthetic battle simulator, not the human player's opponent-selection band. The PvP difficulty slider changes the native progression profile used to generate a selected opponent's team; it does not change the Medal similarity calculation.
+
+The separate Medal change calculation is in **pvp.py**. Do not confuse the matchmaking category weights with Medal reward calculations; they serve different purposes.
 
 ### Regenerating the persistent PvP bot roster
 
-The one-off utility **developer/regenerate_pvp_bots.py** rebuilds the generated combat-team data for every bot in **server/pvp_bots.json**, using the native bot-generation tables from the installed game's bindata AssetBundle. It is intended for deliberate maintenance or testing, not routine gameplay.
+The one-off utility **developer/regenerate_pvp_bots.py** rebuilds the canonical PvP roster at **server/pvp_bots.json**. It is intended for deliberate maintenance or testing, not routine gameplay.
 
-During normal operation, the PvP service already refreshes generated bot teams when its saved generation configuration changes (player level or the configured PvP power modifier). This utility is useful when a developer wants to force a complete roster refresh, validate generation against a particular player level or power modifier, or investigate a roster-generation change without waiting for the normal service refresh.
+The current roster design is:
+
+| Role | Count | Generated data |
+| --- | ---: | --- |
+| Combat-ready | 200 | League-based level, full generated team, equipment, bridge and combat statistics |
+| Leaderboard-only | 2,800 | Identity, normal Medals, league/rank and league-based player level; no generated combat team |
+| **Total** | **3,000** | Persistent leaderboard population |
+
+The utility selects the 200 bots closest to the human player's normal Medal total (stable user-ID tie-break), then applies the same deterministic Gaussian Medal distribution used by the live PvP service. Its standard deviation is 15% of the player's normal Medal total, with a minimum of 50 Medals. The distribution is recentered on the player's Medal total and values are capped at 120,000.
+
+The utility reads the human player's normal Medal value from **server/pvp_state.json**, preferring **updated.pvp.medal** and falling back to the defence snapshot's Medal item when needed. It does not use the human player's player level for matchmaking, bot-level assignment or the Medal distribution.
+
+Every bot receives a deterministic player level based on its own resulting normal Medal league and position within that league. Current level ranges are:
+
+| Normal Medal league | Bot player-level range |
+| --- | ---: |
+| Bronze 1 | 8–11 (70% level 8; 20% levels 9–10; 10% level 11) |
+| Silver 3 | 8–30 |
+| Silver 2 | 12–40 |
+| Silver 1 | 18–52 |
+| Gold 5 | 28–65 |
+| Gold 4 | 38–78 |
+| Gold 3 | 50–90 |
+| Gold 2 | 65–99 |
+| Gold 1 | 75–99 |
+| Diamond 5 | 85–99 |
+| Diamond 4 | 90–99 |
+| Diamond 3 | 94–99 |
+| Diamond 2 | 96–99 |
+| Diamond 1 | 97–99 |
+
+The level is stable for a given bot identity and league/Medal position. It is not dynamically increased during normal operation because the server does not simulate each bot's XP from missions, events, raids and other non-PvP activities.
 
 #### Prerequisites and safety
 
-- Run commands from the repository root, using the project's Python environment.
-- Set **LEGENDS_BINDATA_PATH** to the installed game's **bindata** AssetBundle (or its containing folder). The utility uses the same `BindataDecoder` and `BotGenerator` code as the server.
-- Ensure **server/pvp_bots.json** already exists. Start the preservation server at least once if the roster has not yet been created.
-- Stop the preservation server and the game before performing a real regeneration. Do not let the server write the roster while this utility is running.
-- The utility reads the saved player level from **server/user_data.json** and **server/account.json**, following the source precedence described in the account implementation. If no valid saved level is available, provide an explicit `--player-level`.
-- A real regeneration creates a timestamped byte-for-byte backup beside the roster before replacing it. The utility prepares all bot teams in memory before writing, and writes the updated JSON atomically.
-- Only generated team fields are replaced. Bot identities, usernames, Medals, leagues, ranks, season scores, match history and other roster metadata are retained.
-- The utility does not edit account data, player profile data, Alliance state or any other JSON file.
+- Run commands from the repository root using the project's Python environment.
+- Set **LEGENDS_BINDATA_PATH** to the installed game's **WindowsRed\bindata** AssetBundle, or to its containing WindowsRed folder. The decoder resolves the bindata file when a containing folder is supplied.
+- Ensure **server/pvp_bots.json** and **server/pvp_state.json** exist. Start the preservation server at least once if the roster or state has not yet been created.
+- Stop the preservation server before a real regeneration. Do not allow the server to write the roster while the utility is running.
+- The utility requires a valid normal Medal value in the saved PvP state. It does not accept a player-level override.
+- A real regeneration creates a timestamped byte-for-byte backup beside the roster before replacing it.
+- All bots are prepared and validated in memory before any write. The JSON file is replaced atomically.
+- Validation checks the 3,000/200/2,800 population split, Medal/league consistency, league-based levels, absence of team fields on population bots, four-unit combat teams, attack/defence assignments, positive unit power and team-power totals.
+- The utility preserves bot identities and other roster metadata, but recalculates the bot Medal distribution, league-based levels and combat teams. Do not treat it as a harmless team-only refresh.
+- The utility does not edit account data, player profile data, Alliance state or **server/pvp_state.json**.
 
 #### Commands
 
-First, validate the operation without changing files:
+Set the bindata path in PowerShell (adjust the Steam installation path if necessary):
 
 ~~~powershell
-python -m developer.regenerate_pvp_bots --dry-run
+$env:LEGENDS_BINDATA_PATH = "I:\SteamLibrary\steamapps\common\Star Trek Legends\StarTrek Steam\Star Trek_Data\StreamingAssets\AssetBundles\Windows\WindowsRed"
+Test-Path "$env:LEGENDS_BINDATA_PATH\bindata"
 ~~~
 
-The dry run loads the bindata, resolves the player level, generates every bot team and reports progress. It does not create a backup or write to the roster.
+The second command should return **True**.
 
-To perform the regeneration:
+First run a dry-run. This generates and validates the proposed roster but does not change files:
 
 ~~~powershell
-python -m developer.regenerate_pvp_bots
+python developer/regenerate_pvp_bots.py --dry-run
 ~~~
 
-The utility displays a warning and requires the exact confirmation text **REGENERATE** before writing. To skip that interactive confirmation in a controlled script or development workflow, pass `--yes`:
+If validation succeeds and the report is as expected, stop the server and run:
 
 ~~~powershell
-python -m developer.regenerate_pvp_bots --yes
+python developer/regenerate_pvp_bots.py
 ~~~
 
-An explicit player-level override can be supplied when testing a particular level:
+The utility displays a warning and requires the exact confirmation text **REGENERATE** before writing. A timestamped backup is created in the **server/** directory, named **pvp_bots.json.backup-YYYYMMDD-HHMMSS**. The script prints the backup path and the final population/team validation summary.
+
+For a controlled development script, **--yes** skips the interactive confirmation. The **--power-modifier** option changes the generated combat-team progression profile; it does not alter the Medal distribution:
 
 ~~~powershell
-python -m developer.regenerate_pvp_bots --player-level 72 --dry-run
-python -m developer.regenerate_pvp_bots --player-level 72
+python developer/regenerate_pvp_bots.py --power-modifier 1.1 --dry-run
 ~~~
 
-The optional power modifier can also be supplied directly. It must be greater than zero; if omitted, the utility uses **LEGENDS_PVP_BOT_POWER_MODIFIER**, defaulting to `1.0`:
+Do not delete **pvp_bots.json** as a normal regeneration method. The dedicated utility preserves the existing roster identities, creates a backup and validates the replacement before writing.
 
-~~~powershell
-python -m developer.regenerate_pvp_bots --power-modifier 1.1 --dry-run
-~~~
 
-After a successful real run, check the printed backup path and updated roster path. The backup is named **pvp_bots.json.backup-YYYYMMDD-HHMMSS** in the same **server/** directory. Keep the backup until the regenerated roster has been tested in-game.
-
-The script is invoked with `python -m` from the repository root so that the project-root imports and paths resolve consistently. Its location under **developer/** is organisational only: the live roster remains at **server/pvp_bots.json**.
 
 ## Other server configuration constants
 
-The main configuration block is near the top of **server.py**. Current values include:
+PvP-specific configuration is defined in **pvp.py**. The Flask server imports and orchestrates these settings; the canonical population count is not defined in server.py.
 
 | Constant | Current value | Purpose |
 | --- | ---: | --- |
-| HOST | 127.0.0.1 | Flask binds to loopback only; it is not exposed as a LAN server by default. |
-| PORT | 80 | Standard game API port. |
-| PVP_LEADERBOARD_BOT_COUNT | 200 | Target synthetic PvP leaderboard population. |
+| PVP_LEADERBOARD_BOT_COUNT | 3,000 | Total persistent synthetic leaderboard entries. |
+| PVP_ROLLING_COMBAT_BOT_COUNT | 200 | Combat-ready subset with generated teams. |
+| PVP_COMBAT_MEDAL_DISTRIBUTION_SIGMA_RATIO | 0.15 | Gaussian standard deviation as a proportion of the player's normal Medals. |
+| PVP_COMBAT_MEDAL_REBALANCE_THRESHOLD_RATIO | 0.10 | Rebalance threshold relative to the player's Medal total. |
 | PVP_MATCH_REFRESH_COUNT | 3 | Number of refreshed matchmaking opponents. |
-| PVP_MATCHED_HISTORY_LIMIT | 5 | Recent matched-opponent history limit. |
-| PVP_SYNTHETIC_STARTUP_BATTLES | 20 | Initial synthetic bot-vs-bot battles attempted at startup. |
-| PVP_SYNTHETIC_BATTLES_PER_UPDATE | 5 | Synthetic battles attempted per eligible update. |
-| PVP_SYNTHETIC_INTERVAL_SECONDS | 900 | Minimum interval between normal synthetic activity updates. |
-| PVP_DAILY_DEFENSE_ATTACK_COUNT | 5 | Passive defence results generated per UTC day, subject to safeguards. |
-| PVP_UNLOCK_LEVEL | 8 | PvP unlock level mirrored by the local implementation. |
-| ALLIANCE_UNLOCK_LEVEL | 10 | Alliance unlock level mirrored by the local implementation. |
-| PVP_SEASON_DURATION | 14 days | Local season duration. |
+| PVP_MATCHED_HISTORY_LIMIT | 5 | Recent human-opponent history limit. |
+| PVP_SYNTHETIC_STARTUP_BATTLES | 20 | Established-account startup simulation batch. |
+| PVP_SYNTHETIC_BATTLES_PER_UPDATE | 5 | Normal bot-versus-bot batch size. |
+| PVP_SYNTHETIC_INTERVAL_SECONDS | 900 seconds | Minimum interval between normal synthetic updates (15 minutes). |
+| PVP_SYNTHETIC_ACTIVITY_REDUCED_DAYS | 2 | Inactivity threshold after which the normal batch is reduced. |
+| PVP_SYNTHETIC_ACTIVITY_PAUSE_DAYS | 3 | Inactivity threshold after which normal simulation pauses. |
+| PVP_DAILY_DEFENSE_ATTACK_COUNT | 20 | Maximum passive-defence results per UTC date. |
+| PVP_PASSIVE_DEFENSE_MAX_DAYS | 4 | Maximum number of dates in one passive-defence cycle. |
+| PVP_PASSIVE_DEFENSE_MAX_TOTAL | 80 | Maximum results in one passive-defence cycle. |
+| PVP_PASSIVE_DEFENSE_PLAYER_LOSS_CHANCE | 0.0 | Default probability of the human player losing a passive defence (0%). |
+| PVP_SEASON_DURATION | 14 days | Local PvP season duration. |
+| PVP_UNLOCK_LEVEL | 8 | PvP unlock threshold mirrored by the local implementation. |
+| ALLIANCE_UNLOCK_LEVEL | 10 | Alliance unlock threshold mirrored by the local implementation. |
 
-These are implementation settings, not claims about every original server-side rule. **Do not change `PVP_UNLOCK_LEVEL` or `ALLIANCE_UNLOCK_LEVEL`.** The unlock levels are technically controlled by the game client; the server-side values mirror the expected thresholds so server feature logic does not activate prematurely. Changing them may cause unexpected client/server behaviour. They are not intended as user-configurable options. Read the comments beside other constants and inspect their call sites before changing them.
+These are implementation settings, not claims about every original server-side rule. **Do not change PVP_UNLOCK_LEVEL or ALLIANCE_UNLOCK_LEVEL** without checking the corresponding client behaviour. They mirror the expected game thresholds and are not ordinary difficulty settings.
+
+
 
 ## Chat token compatibility behaviour
 
@@ -342,22 +384,40 @@ These are implementation settings, not claims about every original server-side r
 | server/rotation_state.json | Opaque persisted Alliance Store rotation record. |
 | logs/server_transactions.log | Separate transaction log recording game API requests, responses and transaction diagnostics. |
 | logs/launcher.log and logs/launcher_mitm.log | GUI launcher activity and visible service output for normal and MITM diagnostic sessions, respectively. |
-| logs/preservation_supervisor.log and logs/preservation_supervisor_mitm_test.log | Supervisor startup, shutdown, child-process monitoring and lifecycle messages. |
+| logs/preservation_supervisor.log and logs/preservation_supervisor_mitm.log | Supervisor startup, shutdown, child-process monitoring and lifecycle messages. |
 | logs/flask_server.log and logs/flask_server_mitm_test.log | Flask API server output for normal and MITM diagnostic sessions, respectively. |
 | logs/https_endpoint.log and logs/https_endpoint_mitm_test.log | Local HTTPS endpoint service output for normal and MITM diagnostic sessions, respectively. |
 | logs/mitmproxy_test.log | mitmdump output for the MITM diagnostic session. |
+| logs/pvp_synthetic_battles.log | Timestamped records of locally simulated background bot-versus-bot battles; these are not player battles or original live-server records. |
 | `%USERPROFILE%\\AppData\\LocalLow\\Tilting Point\\Star Trek\\Player.log` | Unity's game-player log, written separately from the preservation server logs. It can contain engine errors and diagnostic messages that the server-side logs do not capture. |
 | captures/ | Timestamped MITM flow captures; potentially sensitive. |
+
+### First-run file creation
+
+The first time the preservation server is started, it prepares the local folders and data files it needs. This work can make the first launch take longer than later launches. The exact delay depends on the PC and the amount of data that needs to be generated.
+
+The main items include:
+
+- **Runtime folders:** the `server/` and `logs/` folders are created automatically if they do not already exist.
+- **PvP data:** the server builds and saves its local PvP population when it is first needed. The roster contains 3,000 bot identities: 200 combat-ready bots, which receive generated teams, and 2,800 leaderboard-only entries. Team data is generated from the installed game's local bindata AssetBundle.
+- **Persistent game state:** PvP state, season data and other feature state are saved locally as the relevant systems initialise and the game sends its first requests.
+- **Player account data:** the launcher can create the initial preservation-server account file from an established player's Windows registry save. The game then supplies and updates account data through its normal API requests. Player profile data is also populated from available account, registry and client information.
+- **Registry backups:** if a Star Trek Legends registry save exists, the launcher creates a permanent baseline backup and a rolling backup before starting the services. A genuinely new player with no registry save does not need these backups.
+- **Logs:** launcher, service and transaction logs are created as the launcher and server run. Some feature-specific logs appear only after that feature has been used.
+
+Not every file in the table is necessarily created during the same startup. Some are created only when the game first requests the relevant feature or when the player uses it. These files are local working data; they are not part of the original game installation or downloaded player ZIP.
 
 Do not delete or edit persistent JSON state while the server is running. Make a separate copy before experimenting with state files or migration code. Registry backups, account snapshots, logs and MITM captures can contain sensitive information.
 
 ## Tests and bindata diagnostics
 
-Run the unit tests from the repository root (test files are kept in `developer/tests/`):
+Before starting the server after making code changes, developers can run the complete unit-test suite from the repository root. The tests are kept in `developer/tests/`:
 
 ~~~powershell
-python -m unittest discover -s developer/tests -t . -v
+python -m unittest discover -s developer/tests -v
 ~~~
+
+This uses Python's built-in `unittest` test discovery to find and run the test modules in that directory. The verbose flag (`-v`) prints each test name and its result. A successful run ends with `OK`; failures or errors are reported in the terminal and should be investigated before relying on the changed functionality.
 
 The game's data tables are read directly from the installed **bindata** AssetBundle. `BindataDecoder` uses UnityPy to locate the required TextAssets and inspect their data in memory.
 
@@ -415,3 +475,20 @@ The executable is created at **dist/Legends-Preservation-Server.exe**. Keep the 
 The game code contains an **OSX** endpoint-selection branch, but this repository has not been tested with a macOS client. The Windows registry, Steam launch, process monitoring, certificate setup and bindata path logic are platform-specific. iOS and Android are also outside the tested scope.
 
 A platform port should first establish the target client's installation format, local account/save-data location, AssetBundle layout, certificate trust model and endpoint behaviour. The Flask API and some game-data logic may be reusable, but client setup and lifecycle management need platform-specific work.
+
+## PvP bot population and synthetic activity
+
+The persistent PvP roster contains 3,000 entries: 200 combat-ready bots and 2,800 lightweight leaderboard-only entries. The combat-ready subset is used for active matchmaking and passive-defence attackers. Population-only entries do not receive generated teams and must not be selected for combat.
+
+See [PvP Bot Population and Synthetic Activity](PVP_BOT_SYSTEM.md) for the architecture, current configuration, seasonal scoring rules, audit findings and relevant tests.
+
+Key operational details:
+
+- Active bot-versus-bot simulation normally runs in batches of five, no more frequently than every 15 minutes.
+- After more than two days without game activity, the normal batch is reduced to one; after more than three days it pauses.
+- An established-account startup has a separate forced batch of 20 battles.
+- Bot Season Points from synthetic battles are capped at the human player's current Season Points. Synthetic activity does not modify the human player's normal Medals or Season Points.
+- Passive defence is a separate startup process. Its cycle is bounded to at most 20 results per UTC date, four UTC dates and 80 results total. It does not replay an unlimited backlog of historical dates.
+- Pending unread/unclaimed passive-defence logs are protected from ordinary log pruning. Their retention is not currently hard-capped.
+
+Pending unread/unclaimed defence results are protected from ordinary resolved-log pruning; long-term retention is still a separate consideration.

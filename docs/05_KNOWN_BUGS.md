@@ -6,15 +6,6 @@ This is a working list, not a claim that every issue affects every installation.
 
 ## 1. Legends Preservation Server issues
 
-### PvP opponent refresh does not immediately update the displayed opponent
-
-- **Area:** PvP matchmaking UI
-- **Observed behaviour:** Selecting **Refresh Opponent** does not visibly update the opponent currently displayed in the PvP window.
-- **What happens next:** When the player starts a battle, the screen briefly shows the newly selected bot and the battle then starts against that new opponent.
-- **Current assessment:** The server-side opponent selection appears to update, but the PvP window does not refresh its displayed opponent consistently. This currently looks like a client UI refresh inconsistency rather than a failed server-side refresh.
-- **Workaround:** Start the battle if the refreshed opponent is intended. The battle appears to use the newly selected bot, despite the stale opponent display before battle start.
-- **Status:** Observed; root cause not confirmed.
-
 ### Alliance activity appears in the Alliance chat feed
 
 - **Area:** Alliance activity presentation
@@ -22,6 +13,17 @@ This is a working list, not a claim that every issue affects every installation.
 - **Current assessment:** This is intentional presentation of locally simulated activity, not evidence that other live players are connected.
 - **Limitation:** The player can post chat messages and emojis, but there are no other live human users in the local synthetic Alliance to reply.
 - **Status:** Expected limitation of the local preservation model.
+
+### Stale PvP opponent reference after manual roster replacement
+
+- **Area:** PvP opponent state and bot roster persistence
+- **Observed behaviour:** During earlier testing, the initial PvP opponent could occasionally appear with 0 team power and no characters after the bot roster was deleted and regenerated.
+- **Investigation:** The saved PvP state can retain an opponent reference from the previous roster. If a replacement roster reuses the same bot ID for a leaderboard-only entry, the saved reference can resolve to a record without a generated team. The exact client/server resolution sequence was not independently established.
+- **Current mitigation:** The current roster design separates 200 combat-ready bots from 2,800 leaderboard-only entries. The dedicated developer/regenerate_pvp_bots.py utility recalculates the combat cohort's Medal distribution, assigns league-based levels, generates teams for the 200 combat bots and validates the complete 3,000-entry roster before it writes. It also creates a timestamped backup.
+- **Remaining caution:** The utility does not reset the player's saved current-opponent reference. If a developer deletes or replaces the roster manually, stale opponent state may still need to be refreshed in-game. Use the normal **Refresh Opponent** action if an empty opponent is displayed. Do not attempt to fight an opponent with no characters.
+- **Status:** Historical issue with a safer, validated regeneration path. The current regeneration validation has passed, but the stale-reference edge case has not been proven impossible in every state combination.
+
+
 
 ## 2. Original game client and UI issues
 
@@ -99,7 +101,6 @@ The following issues are visible while using the preservation server, but appear
 - **Observed behaviour:** At maximum gameplay speed, weapon sounds and character voices play at a higher pitch as well as more quickly.
 - **Current assessment:** This is consistent with the game's audio playback behaviour: increasing playback speed also raises pitch. Preserving the original pitch while speeding up playback was investigated, but the available playback method did not provide an independent speed adjustment. Separating the two could also affect the timing and overlap of movement and audio.
 - **Status:** Engine/gameplay limitation; no change currently planned.
-
 
 ### Custom News articles cannot currently be published through the preserved game
 

@@ -11,13 +11,14 @@ Logs are useful when diagnosing startup failures, API errors, service shutdowns 
 | `launcher.log` | Launcher GUI | Launcher activity and visible service output during a normal session. |
 | `launcher_mitm.log` | Launcher GUI | Launcher activity and visible service output during a MITM diagnostic session. |
 | `preservation_supervisor.log` | Normal supervisor | Service startup, shutdown, game-process monitoring and lifecycle messages. |
-| `preservation_supervisor_mitm_test.log` | Diagnostic supervisor | Startup, shutdown and monitoring messages for a MITM diagnostic session. |
+| `preservation_supervisor_mitm.log` | Diagnostic supervisor | Startup, shutdown and monitoring messages for a MITM diagnostic session. |
 | `flask_server.log` | Flask API service | Game API server output and Python errors during a normal session. |
 | `flask_server_mitm_test.log` | Diagnostic Flask API service | Game API server output and Python errors during a MITM diagnostic session. |
 | `https_endpoint.log` | HTTPS endpoint service | Local HTTPS endpoint service output and errors during a normal session. |
 | `https_endpoint_mitm_test.log` | Diagnostic HTTPS endpoint service | HTTPS endpoint service output and errors during a MITM diagnostic session. |
 | `server_transactions.log` | Flask API service | API request and response summaries, command names, API error details, HTTP status and transaction diagnostics. |
 | `mitmproxy_test.log` | mitmdump | Proxy output from a MITM diagnostic session. |
+| `pvp_synthetic_battles.log` | Background PvP simulator | Timestamped records of locally simulated bot-versus-bot battles, including the outcome and attacker/defender progression details. These are not player battles or original live-server records. |
 
 Not every file will exist. Diagnostic log files are created only when the corresponding diagnostic session is run. Logs are appended to across sessions rather than being a complete record of only the latest launch.
 

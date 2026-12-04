@@ -26,31 +26,31 @@ The original single-player experience remains available when using Legends Prese
 
 ### Opponents and leaderboard
 
-The server keeps a roster of **200 computer-controlled opponents**. Their names, teams, Medals, leagues, ranks and Season Points are saved, so the same opponents can appear again when you return.
+The server maintains a persistent global leaderboard population of **3,000 synthetic entries**. Of these, **200 are combat-ready bots** with generated teams and can be selected for player matchmaking, background bot-versus-bot battles and passive-defence attacks. The remaining **2,800 are leaderboard-only entries**: they retain their identity and progression data but do not have generated teams and cannot be selected as combat opponents.
 
-Their teams are built using data from your installed game files. The PvP difficulty setting changes which opponent progression profile is selected.
+Bot identities, names, normal Medals, Season Points and relevant history are saved, so the population persists across sessions. The combat cohort is selected around the player's normal Medal total and receives a Gaussian Medal distribution with a standard deviation of 15% of that total (minimum 50 Medals). The distribution is centred on the player's Medal total and capped at 120,000. Combat teams are generated from the native character, skill, gear and TeamComp data in your installed game files. The PvP difficulty setting changes the native progression profile used to generate combat teams; it does not change Medal-based matchmaking.
 
-The leaderboard also continues to move while you are away:
+The leaderboard can continue to move while you are away. Background synthetic activity is an approximation of leaderboard movement; it does not run the full game combat engine:
 
-- Computer-controlled opponents can battle each other.
-- Their results can change their Medals, ranks and Season Points.
-- Background activity is limited, so it does not run endlessly while you are away.
-- The simulation is designed to keep the leaderboard active without letting opponents pass your current Season Points.
+- Combat-ready bots can battle each other in the background.
+- Only the attacking bot receives a normal Medal change and a Season Point award; the defending bot's normal Medals and Season Points remain unchanged.
+- When the player-protection condition is enabled, both bots must be below your current Season Points to be eligible. The attacker's award is capped at your score, and the defender is still subject to the eligibility ceiling even though it receives no award.
+- Background activity is limited and pauses after an extended period without game activity.
+- Normal activity attempts five bot-versus-bot battles every 15 minutes. After more than two inactive days the batch is reduced to one; after more than three inactive days it pauses. An established-account startup has a separate batch of 20 battles.
 
-The original game's matchmaking formula is not known. The preservation server uses its own approach to offer a mixture of easier, similar and harder opponents. It keeps matchmaking within your current Medal league.
+The original game's matchmaking formula is not known. The preservation server uses its own global Medal-based approach to offer a mixture of easier, similar and harder opponents. It compares normal Medal totals across the 200 combat-ready bots, without restricting candidates to your current league or using player level or team power as matchmaking inputs. The similarity band is 20% of your normal Medal total, with a minimum of 50 Medals; candidate categories use weighted easier/similar/harder selection (30% / 40% / 30%), with unavailable categories omitted.
 
 ### Passive defence results
 
-Once PvP is unlocked, the server creates **five defence results per UTC day**.
+Once PvP is unlocked, passive defence generates **up to 20 results per UTC date**, within a bounded cycle of at most four days (80 results total). The first eligible date starts the cycle; it does not replay an unlimited backlog of historical dates.
 
-- The attacks are spread across different times during the day.
-- The attackers come from the saved opponent roster.
+- The attackers are selected from the 200 combat-ready bots.
 - The current implementation records these as successful player defences.
 - You can claim the Power Core rewards in the game.
+- These simulated defences do not increase or reduce your normal PvP Medals or Season Points.
+- Passive attacks use a separate player-loss setting, currently set to 0%, so the default simulation records successful player defences.
 
-These simulated defences do not increase or reduce your normal PvP Medals or Season Points.
-
-The daily results are created once per date. Restarting the server on the same day will not create another set.
+The server processes missed dates during startup, so a long period without running the server can result in more than five pending defence results being added at once. Restarting again on the same UTC date does not generate another batch for that date.
 
 ## Alliance
 
