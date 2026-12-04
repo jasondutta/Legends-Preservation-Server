@@ -119,7 +119,8 @@ class PvpRosterRegenerationTests(unittest.TestCase):
             roster_file="unused-pvp-roster.json",
             roster_version=1,
             roster_target_count=1,
-            population_count=1,
+            population_count=0,
+            combat_count=0,
             ranking_version=1,
             bot_power_modifier=1.0,
             player_medal_provider=lambda _pvp: 0,
@@ -128,6 +129,8 @@ class PvpRosterRegenerationTests(unittest.TestCase):
             bot_generator_provider=generate,
         )
 
+        # An empty population isolates rolling-opponent generation from the
+        # persistent roster's separate team-generation path during rank calculation.
         # Keep this unit test independent of the installed game bindata.
         # The league boundaries themselves are covered by the distribution tests.
         with (
