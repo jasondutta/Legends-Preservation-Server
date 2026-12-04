@@ -209,6 +209,18 @@ The utility does not use the human player's player level as a matchmaking or bot
 
 ## 9. Test coverage and verification status
 
+The project maintains its own Python `unittest` suite under **developer/tests/**. These tests are project-authored diagnostic and regression checks; they are not supplied, generated or maintained by GitHub.
+
+Run the suite from the repository root with:
+
+~~~powershell
+python -m unittest discover -s developer/tests -v
+~~~
+
+The tests cover selected server components and behaviours, including PvP population handling, matchmaking, simulation and other targeted regression scenarios. Coverage is not exhaustive: a passing test run confirms only the scenarios exercised by the tests. It does not establish that every game feature works correctly, and in-game testing is still needed for client/server compatibility and presentation.
+
+GitHub Actions may provide a Windows runner to execute the same project-maintained tests. GitHub is only providing the automation environment; the test code and its expected behaviour belong to this project.
+
 ## 10. Relevant source files
 
 | File | Responsibility |
