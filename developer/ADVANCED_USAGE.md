@@ -419,6 +419,57 @@ python -m unittest discover -s developer/tests -v
 
 This uses Python's built-in `unittest` test discovery to find and run the test modules in that directory. The verbose flag (`-v`) prints each test name and its result. A successful run ends with `OK`; failures or errors are reported in the terminal and should be investigated before relying on the changed functionality.
 
+### GitHub Actions test workflow
+
+The repository also has a GitHub Actions workflow named **Build Windows GUI launcher**. Pushes to the `main` and `current-server-test-sync` branches trigger it when files covered by its path filters change. It can also be started manually with **Actions → Build Windows GUI launcher → Run workflow**, where that workflow is available on the selected branch.
+
+The workflow has two independent jobs:
+
+- **tests:** installs the server requirements and runs `python -m unittest discover -s developer/tests -v` on Windows with Python 3.12.
+- **build:** checks Python syntax, validates required launcher assets, builds the Windows GUI executable, generates its SHA-256 checksum and assembles the player release ZIP.
+
+The test job currently has `continue-on-error: true` while Windows CI compatibility is being established. This means a test failure is reported by the **tests** job but does not prevent the separate **build** job from completing. **Check the tests job itself rather than relying only on the overall workflow result or the build result.** A successful build does not prove that the unit tests passed.
+
+The workflow's test job is an additional automated check, not a replacement for running the suite locally or testing the game. The local test command above remains the direct way to validate the current checkout and Python environment.
+
+The game's data tables are read directly from the installed **bindata** AssetBundle. `BindataDecoder` uses UnityPy to locate the required TextAssets and inspect their data in memory.
+
+Set `LEGENDS_BINDATA_PATH` to the bindata file or its containing folder, or pass the path to an individual diagnostic. Run commands from the repository root.
+
+### General bindata audit
+
+~~~powershell
+python -m developer.diagnostics.audit_bindata "C:\Path\To\Star Trek Legends\StarTrek Steam\Star Trek_Data\StreamingAssets\AssetBundles\Windows\WindowsRed\bindata" --verbose
+~~~
+
+This uses the project's compatible decoder to attempt every TextAsset. It reports decode failures, duplicate TextAsset names and unrecognised .NET struct-key types. It prints its findings to the terminal and does not write report files or export extracted asset contents.
+
+### Low-level TextAsset inspection
+
+~~~powershell
+python -m developer.diagnostics.inspect_bindata_memory --bundle "C:\Path\To\Star Trek Legends\StarTrek Steam\Star Trek_Data\StreamingAssets\AssetBundles\Windows\WindowsRed\bindata" --list-only
+~~~
+
+This is a lower-level UnityPy/NRBF diagnostic for listing assets, examining payload signatures and investigating parser failures. It uses `nrbf.loads()` directly rather than the project's compatibility layer, so parse results can differ from `audit_bindata.py` for tables containing composite .NET dictionary keys. Some TextAssets are not NRBF streams; a rejected parse is not automatically an AssetBundle error. It can write text reports when requested, but does not export full asset payloads or extracted table contents.
+
+### Focused bot-generation inspection
+
+~~~powershell
+python -m developer.diagnostics.inspect_bot_data "C:\Path\To\Star Trek Legends\StarTrek Steam\Star Trek_Data\StreamingAssets\AssetBundles\Windows\WindowsRed\bindata"
+~~~
+
+This checks native bot-generation tables and selected relationships between bot characters, skills, upgrades, gear, levels and TeamComp records. Output is bounded and printed to the terminal.
+
+### Alliance Raid inspection
+
+~~~powershell
+python -m developer.diagnostics.inspect_alliance_raid "C:\Path\To\Star Trek Legends\StarTrek Steam\Star Trek_Data\StreamingAssets\AssetBundles\Windows\WindowsRed\bindata"
+~~~
+
+This inspects `GSAllianceRaid` and `GSAllianceRaidPowerup` directly from the installed bindata AssetBundle using `BindataDecoder`. It displays bounded record samples and checks the relationships between raid entries and their power-up/group references. Confirm the asset names and data structure against the local game bundle when running the diagnostic.
+
+All diagnostics are in `developer/diagnostics/`. They are developer tools, not part of the normal player workflow.
+
 The game's data tables are read directly from the installed **bindata** AssetBundle. `BindataDecoder` uses UnityPy to locate the required TextAssets and inspect their data in memory.
 
 Set `LEGENDS_BINDATA_PATH` to the bindata file or its containing folder, or pass the path to an individual diagnostic. Run commands from the repository root.
