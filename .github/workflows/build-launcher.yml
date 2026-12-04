@@ -7,7 +7,6 @@ concurrency:
 on:
   push:
     branches: [main]
-    tags: ["v*"]
     paths:
       - "launcher_gui.py"
       - "registry_backups.py"
@@ -33,6 +32,8 @@ on:
       - "docs/**"
       - "README.md"
       - "CHANGELOG.md"
+      - "LICENSE"
+      - "developer/tests/**"
       - "server/README.md"
       - "logs/README.md"
       - "captures/README.md"
@@ -46,6 +47,25 @@ permissions:
   contents: write
 
 jobs:
+  # Experimental diagnostic job: failures are reported but do not block player packaging
+  # while Windows CI compatibility of the existing project test suite is being established.
+  tests:
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install server requirements
+        run: python -m pip install -r requirements.txt
+
+      - name: Run project-maintained unit tests
+        run: python -m unittest discover -s developer/tests -v
   build:
     runs-on: windows-latest
     steps:
