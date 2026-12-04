@@ -4,7 +4,7 @@ All notable changes to **Legends Preservation Server** are documented here.
 
 This changelog begins with version **1.0.0**. Earlier development work is not listed as individual release entries.
 
-## [1.5.0] - Unreleased
+## [1.5.0] - 2026-12-04
 
 ### Added
 - Expanded the persistent PvP leaderboard population to 3,000 synthetic entries: 200 combat-ready bots and 2,800 leaderboard-only entries.
