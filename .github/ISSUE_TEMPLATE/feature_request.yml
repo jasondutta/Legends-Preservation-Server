@@ -1,0 +1,71 @@
+name: Feature Request
+description: Suggest an improvement to Legends Preservation Server.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea that could improve Legends Preservation Server?
+
+        Suggestions are welcome. This project focuses on preserving and restoring selected online-dependent features of Star Trek Legends through an independent local server.
+
+        Feature requests should relate to improving the preservation server, its launcher, its functionality, configuration, documentation or user experience.
+
+        The project does not modify the original game itself or introduce changes to its underlying game design.
+
+        Not every suggestion will necessarily be implemented, but feedback is appreciated.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this feature solve?
+      description: Describe the limitation, inconvenience or missing functionality that prompted your suggestion.
+      placeholder: What would you like to improve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposed_solution
+    attributes:
+      label: Describe your suggested feature
+      description: Explain what you would like the preservation server to do.
+      placeholder: Describe your idea...
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Possible alternatives
+      description: Have you considered any alternative ways this could work?
+      placeholder: Optional additional suggestions...
+    validations:
+      required: false
+
+  - type: dropdown
+    id: affected_area
+    attributes:
+      label: Which part of the project would this affect?
+      options:
+        - Launcher or user interface
+        - Installation or configuration
+        - PvP or matchmaking
+        - Alliances or Alliance Raids
+        - Store rotations
+        - Local server functionality
+        - Game save management or backups
+        - Documentation
+        - Other / Not sure
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: confirmation
+    attributes:
+      label: Before submitting
+      options:
+        - label: I have checked whether this feature has already been suggested.
+          required: false
+        - label: My suggestion relates to improving Legends Preservation Server rather than modifying the original game.
+          required: true
