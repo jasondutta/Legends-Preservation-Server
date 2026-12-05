@@ -1,0 +1,135 @@
+name: Bug Report
+description: Report a problem with Legends Preservation Server.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for taking the time to report a problem.
+
+        Please provide as much information as possible so the issue can be investigated.
+
+        **Screenshots and gameplay information are welcome.**
+
+        You may include in-game player names, player levels, Medals, teams, character rosters and leaderboard information where relevant.
+
+        Before uploading screenshots or logs, please remove or obscure sensitive information such as:
+        - Windows usernames and personal folder paths.
+        - Exact Steam IDs and other account identifiers.
+        - Personal information, passwords, authentication tokens or certificates.
+
+        Do not upload save files, registry backups or other files containing private account or system information.
+
+  - type: input
+    id: server_version
+    attributes:
+      label: Legends Preservation Server version
+      description: Which version are you using?
+      placeholder: "e.g. Build 24"
+    validations:
+      required: true
+
+  - type: input
+    id: windows_version
+    attributes:
+      label: Windows version
+      description: Which version of Windows are you running?
+      placeholder: "e.g. Windows 11 24H2"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: affected_component
+    attributes:
+      label: Which part of the project is affected?
+      options:
+        - Launcher
+        - Installation or setup
+        - Local server or connection
+        - PvP or matchmaking
+        - Alliances or Alliance Raids
+        - Store rotations
+        - Game save or account data
+        - Game functionality
+        - Other / Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the problem
+      description: What happened? Please explain the problem in as much detail as possible.
+      placeholder: Describe what went wrong...
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: What were you doing when the problem occurred? Include the steps needed to reproduce it, if known.
+      placeholder: |
+        1. Started the launcher.
+        2. Started the local server.
+        3. Opened the game.
+        4. ...
+    validations:
+      required: false
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+      description: What did you expect to happen?
+    validations:
+      required: false
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+      description: What happened instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: error_messages
+    attributes:
+      label: Error messages or relevant logs
+      description: |
+        Include relevant error messages or log excerpts.
+
+        Check for sensitive information before posting. Remove Windows usernames, personal folder paths, exact Steam IDs, passwords, authentication tokens and certificates.
+
+        In-game player names, levels, Medals and other gameplay information are acceptable where relevant.
+
+        Do not upload complete log directories or private game data.
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots or supporting images
+      description: |
+        Screenshots are welcome and can be very helpful.
+
+        Before uploading, obscure Windows usernames, personal folder paths, exact Steam IDs and other sensitive information.
+
+        In-game player names, levels, Medals, teams and leaderboard information do not need to be obscured.
+      placeholder: Drag and drop screenshots here, or leave this field empty.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: confirmation
+    attributes:
+      label: Before submitting
+      options:
+        - label: I have checked the known bugs and FAQ documentation.
+          required: false
+        - label: I have checked that any screenshots or logs do not contain sensitive personal or account information.
+          required: true
