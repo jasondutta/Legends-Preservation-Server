@@ -4,6 +4,18 @@ All notable changes to **Legends Preservation Server** are documented here.
 
 This changelog begins with version **1.0.0**. Earlier development work is not listed as individual release entries.
 
+## [1.6.0] - 2026-12-15
+
+### Changed
+- Updated the Windows launcher with vertical scrolling across the full interface, including mouse-wheel navigation and a scrollbar, so controls remain accessible on smaller displays.
+- Improved launcher window sizing to better accommodate different display heights.
+
+### Documentation
+- Reworked the Windows installation guide into clearer, more detailed steps covering Python installation, PATH configuration, the Windows hosts file, certificate creation and launcher setup.
+- Updated OpenSSL guidance to recommend the latest x64 HybridCRT installer, with the version used during testing provided as an example rather than a fixed requirement.
+- Expanded the basic usage guide with clearer first-time setup instructions for new and returning players, registry backup and restoration guidance, and Alliance Store key initialisation.
+- Updated the basic usage guide to explain scrolling the launcher on displays where the full interface does not fit.
+
 ## [1.5.0] - 2026-12-04
 
 ### Added
