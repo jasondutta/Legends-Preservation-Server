@@ -492,8 +492,14 @@ class LegendsPreservationGUI:
                 # Tk's iconbitmap does not always provide Windows with the
                 # best-sized icon for the active taskbar button.
                 self.root.after(0, self._set_windows_taskbar_icons, icon_path)
-        self.root.geometry("1080x1020")
-        self.root.minsize(960, 900)
+        # Start at the largest practical height for the current display. The
+        # scrollable content area below handles screens that cannot show the
+        # complete launcher at once.
+        screen_height = self.root.winfo_screenheight()
+        initial_height = max(480, min(1020, screen_height - 100))
+        minimum_height = max(420, min(600, screen_height - 80))
+        self.root.geometry(f"1080x{initial_height}")
+        self.root.minsize(960, minimum_height)
         self.root.configure(bg="#071426")
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         self._configure_theme()
@@ -763,9 +769,48 @@ class LegendsPreservationGUI:
     # ------------------------------------------------------------------
     # Main interface construction
     # ------------------------------------------------------------------
+    def _update_scroll_region(self, _event=None) -> None:
+        self.scroll_canvas.configure(scrollregion=self.scroll_canvas.bbox("all"))
+
+    def _resize_scroll_content(self, event) -> None:
+        self.scroll_canvas.itemconfigure(self._scroll_window, width=event.width)
+
+    def _bind_mousewheel(self, _event=None) -> None:
+        self.root.bind_all("<MouseWheel>", self._on_mousewheel)
+
+    def _unbind_mousewheel(self, _event=None) -> None:
+        self.root.unbind_all("<MouseWheel>")
+
+    def _on_mousewheel(self, event) -> None:
+        if event.delta:
+            self.scroll_canvas.yview_scroll(int(-event.delta / 120), "units")
+
     def _build_ui(self) -> None:
-        outer = ttk.Frame(self.root, padding=14)
-        outer.pack(fill="both", expand=True)
+        # Put the complete two-column interface inside a canvas so shorter
+        # displays can reach every control without forcing an oversized window.
+        scroll_container = ttk.Frame(self.root)
+        scroll_container.pack(fill="both", expand=True)
+        scroll_container.columnconfigure(0, weight=1)
+        scroll_container.rowconfigure(0, weight=1)
+
+        self.scroll_canvas = tk.Canvas(
+            scroll_container, bg="#071426", highlightthickness=0, bd=0
+        )
+        self.scroll_canvas.grid(row=0, column=0, sticky="nsew")
+        self.main_scrollbar = ttk.Scrollbar(
+            scroll_container, orient="vertical", command=self.scroll_canvas.yview
+        )
+        self.main_scrollbar.grid(row=0, column=1, sticky="ns")
+        self.scroll_canvas.configure(yscrollcommand=self.main_scrollbar.set)
+
+        outer = ttk.Frame(self.scroll_canvas, padding=14)
+        self._scroll_window = self.scroll_canvas.create_window(
+            (0, 0), window=outer, anchor="nw"
+        )
+        outer.bind("<Configure>", self._update_scroll_region)
+        self.scroll_canvas.bind("<Configure>", self._resize_scroll_content)
+        self.scroll_canvas.bind("<Enter>", self._bind_mousewheel)
+        self.scroll_canvas.bind("<Leave>", self._unbind_mousewheel)
         outer.columnconfigure(0, weight=3, minsize=570)
         outer.columnconfigure(1, weight=2, minsize=330)
         outer.rowconfigure(0, weight=1)
