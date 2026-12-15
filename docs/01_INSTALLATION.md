@@ -20,12 +20,20 @@ You will need:
 The launcher is a Windows EXE, but it starts the preservation server's Python scripts in the background. Python must therefore be installed on your computer.
 
 1. Open the official [Python downloads for Windows](https://www.python.org/downloads/windows/).
-2. Download a current 64-bit Python 3 release.
+2. Download a current **64-bit Python 3** release.
 3. Run the installer.
-4. On the first installer screen, enable **Add python.exe to PATH**.
+4. On the first installer screen:
+   - Leave **Use admin privileges when installing py.exe** unchecked.
+   - Make sure **Add python.exe to PATH** is checked.
 5. Select **Install Now** and allow the installation to finish.
+6. When setup reports success, select **Disable path length limit**.
+7. Windows displays a User Account Control (UAC) prompt for this change. Select **Yes** to approve it.
+
+The path-length setting is a Windows configuration change that allows supported applications, including Python, to work with paths longer than the traditional 260-character limit. It is recommended, particularly if the game or preservation server is installed in a deeply nested folder.
 
 The preservation server requires **Python 3.10 or newer**. You do not need to open Python or learn how to use it. The setup file supplied with the player release will install the server's packages automatically in its own isolated environment.
+
+After installing Python or changing PATH, close any already-open Command Prompt or PowerShell windows and open a new one before testing Python commands. Existing terminal windows do not automatically receive the updated environment variables.
 
 If Python was already installed but was not added to PATH, rerun the Python installer and enable the PATH option, or use its Modify option.
 
@@ -33,22 +41,25 @@ If Python was already installed but was not added to PATH, rerun the Python inst
 
 The game requests its endpoint settings from the original game hostname. Windows must direct that hostname to your own PC instead.
 
-1. Open Notepad as administrator.
-2. Select **File → Open**.
-3. Open:
+1. Open the Windows Start menu and search for **Notepad**.
+2. Right-click Notepad and select **Run as administrator**.
+3. Approve the User Account Control (UAC) prompt by selecting **Yes**.
+4. In Notepad, select **File → Open**.
+5. In the Open dialog, navigate to this folder:
 
 ~~~text
-C:\Windows\System32\drivers\etc\hosts
+C:\Windows\System32\drivers\etc
 ~~~
 
-4. Change the file filter to **All files** if the hosts file is not visible.
-5. Add this line at the end:
+6. Change the file filter from **Text Documents (*.txt)** to **All files (*.*)**. The file named **hosts** should now be visible.
+7. Open **hosts**.
+8. Add this line at the end:
 
 ~~~text
 127.0.0.1 cdn0.client-files.proj-red.emeraldcitygames.ca
 ~~~
 
-6. Save the file.
+9. Save the file.
 
 This tells Windows to send the game's endpoint-configuration request to the preservation server running on your PC. To undo the change, open the hosts file as administrator and remove the line. Do not add other hostnames unless a project update instructs you to.
 
@@ -80,7 +91,20 @@ This one-time step uses OpenSSL to generate the certificate. Open PowerShell and
 openssl version
 ~~~
 
-If Windows says that openssl is not recognised, install the official Windows build from [OpenSSL Corporation's installer releases](https://github.com/openssl/installer/releases). For most Windows PCs, choose the current **x64 Visual Studio** installer, run it and enable the option to add OpenSSL to PATH. Then open a new PowerShell window and run `openssl version` again. OpenSSL is separate from Python.
+If Windows says that openssl is not recognised, install the official Windows build from [OpenSSL Corporation's installer releases](https://github.com/openssl/installer/releases).
+
+For a standard 64-bit Intel or AMD Windows PC, download the **latest x64 HybridCRT EXE installer**. Do not choose an ARM64 build or the x64 VS build. The HybridCRT installer is the intended option for this setup. The installer used when this guide was written was **OpenSSL-x64-hybridCRT-4.1.1.exe**; later releases may have a different version number, so use the latest available x64 HybridCRT build rather than looking for that exact version.
+
+Run the installer and use these options:
+
+- **Install development kit (SDK):** leave unchecked. This is for software development against OpenSSL and is not needed by players.
+- **Install application (openssl.exe):** leave checked.
+- **Adjust PATH system environment:** leave checked so OpenSSL can be called from Command Prompt and PowerShell.
+- **Install FIPS provider:** leave unchecked.
+
+The OpenSSL installer requires administrator approval. When Windows displays a User Account Control (UAC) prompt, select **Yes** to continue. The default installation location can be kept.
+
+After installation, close any PowerShell or Command Prompt windows that were already open and open a new one. Run `openssl version` again to confirm that Windows can find OpenSSL. OpenSSL is separate from Python.
 
 ### Generate the certificate and private key
 
@@ -110,7 +134,15 @@ Windows must trust the certificate for the local HTTPS connection to be validate
 certutil -user -addstore Root "$certFolder\cdn0.crt"
 ~~~
 
-Only trust a certificate you generated for this local setup. Do not install an unknown certificate sent to you by someone else.
+Windows displays a **Security Warning** asking whether you want to install the certificate. Check that the certificate identifies:
+
+~~~text
+cdn0.client-files.proj-red.emeraldcitygames.ca
+~~~
+
+If this is the certificate you have just generated yourself using the instructions above, select **Yes** to install it. This adds your own local certificate to the current Windows user's Trusted Root Certification Authorities store.
+
+Only approve this prompt for the certificate you generated for this local setup. Do not install or trust an unknown certificate sent to you by someone else.
 
 To remove it later, open **certmgr.msc**, go to **Trusted Root Certification Authorities → Certificates**, find the certificate for cdn0.client-files.proj-red.emeraldcitygames.ca and remove it.
 
@@ -141,6 +173,10 @@ Open the extracted folder and double-click:
 
 **Set Up Legends Preservation Server.bat**
 
+Because the setup file is not digitally signed, Windows may display an **Open File – Security Warning** saying that the publisher could not be verified. This is expected for the unsigned batch file. If you downloaded the ZIP from the project's official [Releases page](https://github.com/jasondutta/Legends-Preservation-Server/releases), select **Run** to continue. If you did not obtain it from the official project release, select **Cancel** and verify the download first.
+
+You can leave **Always ask before opening this file** checked.
+
 This setup file:
 
 1. Checks that Python 3.10 or newer is available.
@@ -156,17 +192,25 @@ Wait until the window reports that setup completed successfully. If it reports a
 
 Double-click **Legends-Preservation-Server.exe**.
 
+Windows Defender SmartScreen may display a **Windows protected your PC** warning because the launcher is not signed with a code-signing certificate and Windows does not yet recognise its publisher or reputation.
+
+If you downloaded the release from the project's official [Releases page](https://github.com/jasondutta/Legends-Preservation-Server/releases), and have verified that it is the expected project executable, select **More info**, then **Run anyway**. If the file came from an unverified source or you cannot confirm its origin, select **Don't run**.
+
+This warning does not, by itself, mean that the launcher is malicious; it means Windows cannot establish a recognised publisher or reputation for it.
+
 Check that:
 
 - Your player account is detected correctly.
 - The game folder points to your Star Trek Legends installation.
 - The certificate folder points to the cert folder you created in Documents and contains both **cdn0.crt** and **cdn0.key**.
 
-If the certificate folder is not already selected, use **Browse…** in the launcher to select:
+**Important:** The launcher may initially show a default certificate folder inside the extracted preservation-server folder. This may not be the folder where you generated your certificate. Use **Browse…** and select the certificate folder you chose during the certificate-generation step. For example, if you followed the suggested location in this guide, select:
 
 ~~~text
 Documents\Legends Preservation Server\cert
 ~~~
+
+If you chose a different location, select that folder instead. Confirm that the selected folder contains both **cdn0.crt** and **cdn0.key** before starting the server.
 
 You can now follow [2. Basic usage](02_BASIC_USAGE.md) to start the server and play.
 
