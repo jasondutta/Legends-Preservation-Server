@@ -14,6 +14,8 @@ Complete the steps in [1. Installation](01_INSTALLATION.md) before opening the l
 
 After setup completes, double-click **Legends-Preservation-Server.exe**. You do not need to open Command Prompt, run Python commands or edit code for normal play.
 
+**Small displays:** The launcher supports vertical scrolling when the full interface does not fit on screen. Use the mouse wheel while the pointer is over the launcher, or use the scrollbar on the right, to reach controls further down the window. You can also maximise the launcher window if you prefer.
+
 **Do not download the source repository for normal play.** Use the separate player release ZIP. You must already have Steam and Star Trek Legends installed.
 
 ## Before starting
@@ -43,8 +45,11 @@ The launcher distinguishes between an **existing preservation-server save** and 
 
 - If a valid `server/account.json` already exists, the launcher uses that existing preservation-server save.
 - If no preservation account exists and the registry reports a player level above 1, the launcher recognises an established game account and reconstructs the initial `server/account.json` from the registry, including its account-data payload. The initial file uses `localVersion: 1`; the registry's `newUser` value is preserved as stored.
-- If registry information is inconclusive (including player level 0 or 1), the launcher asks whether this is a brand-new Star Trek Legends player. The recorded session count is shown as supporting information, but is not used by itself to decide. A returning player at level 1 or below cannot use this registry reconstruction path.
-- If the registry key is missing, a new game player can continue. A returning game player must restore their own registry backup before continuing.
+- If registry information is inconclusive (including player level 0 or 1), the launcher asks: **Is this a brand-new Star Trek Legends player?**
+  - Select **Yes** only if you have never played Star Trek Legends before and are starting a new game account.
+  - Select **No** if you have played Star Trek Legends before and are installing the preservation server for the first time. This applies even if Windows or the PC is new. The registry must still contain your existing game data for this route to continue.
+  - The recorded session count is shown as supporting information, but is not used by itself to decide. A returning player at level 1 or below cannot use the automatic registry reconstruction path, so their existing account data must be present in the registry and will be handled through the returning-player setup.
+- If the registry key is missing, a genuinely new game player can select **Yes** and continue. A returning game player must restore their own registry backup first; selecting **No** without a registry save cancels startup.
 - If an existing `server/account.json` is empty, invalid or unreadable, startup is cancelled. The file is never silently replaced.
 
 ### Automatic registry backups
@@ -129,6 +134,8 @@ You can also manage the generated members from the Alliance roster. Promoting a 
 ## Alliance Store rotation key
 
 The launcher creates a local secret that keeps the Alliance Store's shuffled offers consistent when the server restarts. It affects the **Alliance Store only**, not the main Quark Store.
+
+You do not need to generate the key manually. The launcher creates it automatically the first time you start the preservation server. Until then, the launcher may show **Alliance Store key not generated**; this is normal during initial setup.
 
 The key is stored in `server/rotation_secret.key`. Select **Regenerate key** only when the game and preservation server are not running. This starts a new shuffled Alliance Store rotation the next time the server starts.
 
